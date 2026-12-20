@@ -30,7 +30,7 @@ education through modern technology and artificial intelligence.
 
 <br><br>
 
-![License](https://img.shields.io/badge/License-Apache%202.0-green)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green)](./LICENSE)
 ![Status](https://img.shields.io/badge/Status-Architecture%20%26%20Foundation-blue)
 ![AI](https://img.shields.io/badge/AI-Native-purple)
 ![Offline](https://img.shields.io/badge/Offline-First-orange)
