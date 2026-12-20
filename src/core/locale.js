@@ -1,0 +1,28 @@
+export const strings = {
+  ar: {
+    title: "رتقاء — عالم المغامرات", subtitle: "ميدان التدريب • مهمة 01", objective: "المهمة: أعد النور إلى المدينة",
+    collect: "استكشف الساحة واجمع الأدوات الأربع.", station: "اتجه إلى محطة الطاقة المضيئة وأصلح الدائرة.",
+    done: "نجحت! عادت الإضاءة إلى المدينة.", bag: "حقيبتي", points: "نقاط التدريب", action: "تفاعل",
+    help: "تحرّك بالأسهم أو WASD، واقترب من الأدوات لجمعها.", touch: "استخدم الأسهم على الشاشة للتحرك.",
+    restart: "إعادة المهمة", language: "EN", ask: "كيف نُضيء مصباحًا في دائرة كهربائية بسيطة؟",
+    closed: "نربط البطارية بالمصباح في مسار مغلق", open: "نترك أحد الأسلاك مفصولًا", none: "نستخدم المصباح وحده",
+    incorrect: "حاول مرة أخرى. يحتاج التيار إلى مسار مغلق.", close: "رجوع", stationName: "محطة الطاقة",
+    notebook: "دفتر", pencil: "قلم", battery: "بطارية تعليمية", wire: "سلك",
+    stationReady: "افتح التحدي", renderError: "تعذر تشغيل الرسوم ثلاثية الأبعاد على هذا الجهاز.",
+    lesson: "هذا نموذج تعليمي افتراضي للدائرة منخفضة الجهد.",
+    resetQuestion: "هل تريد إعادة تقدم هذه المهمة؟", cancel: "إلغاء", local: "لعب فردي • تقدم محلي",
+  },
+  en: {
+    title: "Rtiqa World", subtitle: "Training grounds • Mission 01", objective: "Mission: Restore the city's lights",
+    collect: "Explore the grounds and collect all four tools.", station: "Go to the glowing power station and solve the circuit.",
+    done: "Success! The city's lights are back.", bag: "Backpack", points: "Training XP", action: "Interact",
+    help: "Move with WASD or arrow keys and walk near items to collect them.", touch: "Use the on-screen arrows to move.",
+    restart: "Restart mission", language: "العربية", ask: "How do we light a bulb in a simple electrical circuit?",
+    closed: "Connect the battery and bulb in a closed loop", open: "Leave one wire disconnected", none: "Use the bulb alone",
+    incorrect: "Try again. Current requires a closed path.", close: "Back", stationName: "Power station",
+    notebook: "Notebook", pencil: "Pencil", battery: "Training battery", wire: "Wire",
+    stationReady: "Open challenge", renderError: "3D graphics could not start on this device.",
+    lesson: "This is a virtual, low-voltage educational circuit.",
+    resetQuestion: "Restart your progress in this mission?", cancel: "Cancel", local: "Solo • local progress",
+  },
+};
