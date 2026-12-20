@@ -1,0 +1,6 @@
+{
+  "name": "Rtiqa.World.Runtime",
+  "rootNamespace": "Rtiqa.World.Runtime",
+  "references": ["Rtiqa.World.Core", "UnityEngine.UI"],
+  "autoReferenced": true
+}
