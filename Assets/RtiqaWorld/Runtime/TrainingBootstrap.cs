@@ -28,7 +28,7 @@ namespace Rtiqa.World.Runtime
         {
             if(!initialized)return;
             Vector2 input=hud.Direction;
-            if(!hud.Paused)
+            if(!hud.Paused && Application.isFocused)
             {
                 var before=mission.Position;
                 var position=player.Tick(input,Time.deltaTime);
@@ -52,7 +52,7 @@ namespace Rtiqa.World.Runtime
             Refresh();Save();
         }
         private void Refresh(){world.Refresh(mission);hud.Refresh(mission);}
-        private void Save(){if(mission==null)return;PracticeStore.Save(mission);dirty=false;nextSave=Time.unscaledTime+2f;}
+        private void Save(){if(mission==null)return;dirty=!PracticeStore.Save(mission);nextSave=Time.unscaledTime+(dirty?10f:2f);}
         private void OnApplicationPause(bool paused){if(paused && initialized){hud.ClearInput();Save();}}
         private void OnApplicationFocus(bool focus){if(!focus && initialized)hud.ClearInput();}
         private void OnApplicationQuit(){if(initialized)Save();}

@@ -1,7 +1,7 @@
 name: World domain quality and security
 on:
   push:
-    branches: [main]
+    branches: [main, feat/rtiqa-world-foundation]
   pull_request:
     branches: [main]
   workflow_dispatch:

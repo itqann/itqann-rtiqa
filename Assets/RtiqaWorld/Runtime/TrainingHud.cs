@@ -43,10 +43,10 @@ namespace Rtiqa.World.Runtime
             // Dynamic OS fonts provide a fallback on supported devices. Typography is validated separately on target devices.
             var canvas = gameObject.AddComponent<Canvas>(); canvas.renderMode=RenderMode.ScreenSpaceOverlay;
             var scaler=gameObject.AddComponent<CanvasScaler>(); scaler.uiScaleMode=CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution=new Vector2(1280,720); scaler.matchWidthOrHeight=.5f;
+            scaler.referenceResolution=new Vector2(1280,720); scaler.screenMatchMode=CanvasScaler.ScreenMatchMode.Expand;
             gameObject.AddComponent<GraphicRaycaster>();
             if(!FindFirstObjectByType<EventSystem>())
-                new GameObject("EventSystem",typeof(EventSystem),typeof(StandaloneInputModule));
+                new GameObject("EventSystem",typeof(EventSystem),typeof(StandaloneInputModule)).transform.SetParent(transform,false);
             safe=Rect("Safe area",transform,Vector2.zero,Vector2.one,Vector2.zero,Vector2.zero);
             var mission=Panel("Mission",safe,new Vector2(0,1),new Vector2(0,1),new Vector2(14,-156),new Vector2(470,142),panel);
             title=Label("Title",mission,new Vector2(14,104),new Vector2(442,30),25,accent,TextAnchor.MiddleLeft);
@@ -54,7 +54,7 @@ namespace Rtiqa.World.Runtime
             status=Label("Status",mission,new Vector2(14,10),new Vector2(442,53),19,muted,TextAnchor.MiddleLeft);
             var summary=Panel("Summary",safe,new Vector2(1,1),new Vector2(1,1),new Vector2(-266,-156),new Vector2(252,142),panel);
             score=Label("Training score",summary,new Vector2(10,77),new Vector2(232,54),26,accent,TextAnchor.MiddleCenter);
-            languageLabel=MakeButton("Language",summary,new Vector2(10,10),new Vector2(110,50),()=>{arabic=!arabic;PlayerPrefs.SetInt("rtiqa-world.locale",arabic?1:0);PlayerPrefs.Save();Refresh(current);}).GetComponentInChildren<Text>();
+            languageLabel=MakeButton("Language",summary,new Vector2(10,10),new Vector2(110,50),()=>{ToggleLanguage();}).GetComponentInChildren<Text>();
             restartLabel=MakeButton("Restart",summary,new Vector2(128,10),new Vector2(114,50),OpenReset).GetComponentInChildren<Text>();
 
             var bag=Panel("Backpack",safe,new Vector2(.5f,0),new Vector2(.5f,0),new Vector2(-258,14),new Vector2(516,88),panel);
@@ -81,6 +81,21 @@ namespace Rtiqa.World.Runtime
             feedback=Label("Feedback",dialog,new Vector2(22,48),new Vector2(536,54),20,new Color(1,.77f,.35f),TextAnchor.MiddleCenter);
             cancelLabel=MakeButton("Back",dialog,new Vector2(200,6),new Vector2(180,42),CloseModal).GetComponentInChildren<Text>();
             modal.SetActive(false);
+        }
+
+        private void ToggleLanguage()
+        {
+            arabic=!arabic;
+            try
+            {
+                PlayerPrefs.SetInt("rtiqa-world.locale",arabic?1:0);
+                PlayerPrefs.Save();
+            }
+            catch (Exception e) when (e is UnityException || e is PlayerPrefsException)
+            {
+                Debug.LogWarning("Language preference could not be saved.");
+            }
+            Refresh(current);
         }
 
         public void Refresh(TrainingMission mission)

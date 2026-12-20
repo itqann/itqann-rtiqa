@@ -21,7 +21,7 @@ This branch replaces the previous web prototype with a Unity project. It contain
 4. Open `Assets/RtiqaWorld/Scenes/TrainingCity.unity` and press Play.
 5. Use WASD, arrow keys, or touch direction controls. Gather four tools and use the station interaction button or E. The challenge is a safe conceptual simulation, never a real-world high-voltage repair.
 
-The setup generates Unity serialization files and a package lock after import; review and commit those files once the project has been verified in the licensed Editor. Existing generated pipeline data is preserved on repeated preparation. Use the legacy input handler for the current keyboard and touch prototype. In Player Settings, verify Active Input Handling is Input Manager (Old) or Both before running; the project has no external input package.
+The setup generates Unity serialization files and a package lock after import; review and commit those files once the project has been verified in the licensed Editor. Existing valid generated pipeline data is preserved on repeated preparation. Missing renderer references are repaired with a project-owned renderer asset. Builds require a valid persistent default renderer, active URP quality override, Lit material and enabled training scene. Configuration conflicts are reported rather than overwritten. Use the legacy input handler for the current keyboard and touch prototype. In Player Settings, verify Active Input Handling is Input Manager (Old) or Both before running; the project has no external input package.
 
 ## Verification
 
@@ -32,7 +32,7 @@ dotnet run --project tests/Domain/Domain.Tests.csproj --configuration Release
 python3 tests/validate_project.py
 ```
 
-In a configured Unity Editor, use Window > General > Test Runner and run EditMode and PlayMode. The included PlayMode smoke test loads the training scene and checks the world, player, camera and HUD. Unity package resolution, Editor compilation, render pipeline import, PlayMode tests and Android build must be verified before treating this foundation as production-ready. The .NET runner does not test Unity engine APIs or rendering.
+In a configured Unity Editor, use Window > General > Test Runner and run EditMode and PlayMode. The included PlayMode smoke test loads the training scene and checks the world, player, camera, HUD, movement, world boundaries and local save decoding. The branch CI runs the independent domain and structural checks and CodeQL; it does not substitute for Unity tests. Unity package resolution, Editor compilation, render pipeline import, PlayMode tests and Android build must be verified before treating this foundation as production-ready. The .NET runner does not test Unity engine APIs or rendering.
 
 See [game vision](docs/GAME_VISION.md), [architecture](docs/ARCHITECTURE.md), [Rtiqa integration](docs/INTEGRATION.md), and [roadmap](docs/ROADMAP.md).
 

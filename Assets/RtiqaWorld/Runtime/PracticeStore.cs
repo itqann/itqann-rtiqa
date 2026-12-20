@@ -1,4 +1,5 @@
 using System;
+using System.Text;
 using Rtiqa.World.Core;
 using UnityEngine;
 
@@ -13,22 +14,44 @@ namespace Rtiqa.World.Runtime
             try
             {
                 string raw = PlayerPrefs.GetString(Key, "");
-                if (raw.Length == 0 || raw.Length > MaxBytes) return new TrainingMission();
-                return TrainingMission.Restore(JsonUtility.FromJson<PracticeSnapshot>(raw));
+                return Decode(raw);
             }
-            catch (Exception e) when (e is ArgumentException || e is UnityException)
+            catch (Exception e) when (e is ArgumentException || e is UnityException || e is PlayerPrefsException)
             {
                 return new TrainingMission();
             }
         }
-        public static void Save(TrainingMission mission)
+        // Use invalid sentinels to distinguish a missing field from a valid zero/default.
+        public static TrainingMission Decode(string raw)
+        {
+            if (string.IsNullOrEmpty(raw) || Encoding.UTF8.GetByteCount(raw) > MaxBytes)
+                return new TrainingMission();
+            try
+            {
+                var snapshot = new PracticeSnapshot
+                {
+                    version = 0, regionId = null, missionId = null,
+                    x = float.NaN, z = float.NaN, inventory = null
+                };
+                JsonUtility.FromJsonOverwrite(raw, snapshot);
+                return TrainingMission.Restore(snapshot);
+            }
+            catch (ArgumentException) { return new TrainingMission(); }
+        }
+
+        public static bool Save(TrainingMission mission)
         {
             try
             {
                 PlayerPrefs.SetString(Key, JsonUtility.ToJson(mission.Snapshot()));
                 PlayerPrefs.Save();
+                return true;
             }
-            catch (UnityException) { Debug.LogWarning("Practice progress could not be saved."); }
+            catch (Exception e) when (e is UnityException || e is PlayerPrefsException)
+            {
+                Debug.LogWarning("Practice progress could not be saved.");
+                return false;
+            }
         }
     }
 }
