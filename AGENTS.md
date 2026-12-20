@@ -1,5 +1,5 @@
-# Repository guidance
+# Rtiqa World development
 
-This repository is Rtiqa World, an original educational adventure game. Read README and docs before expanding features. Keep the web prototype buildable for AI Studio iteration. Preserve original game identity, Arabic and English support, mobile usability and safe learning for children. Do not add violent combat, gambling, unauthorized assets, real-world hazardous demonstrations or paid cloud dependencies.
+Read README and docs before expanding the game. Unity 6.3 LTS/C# and URP are the approved engine. Use original, licensed assets and age-appropriate educational content. Keep the domain independent of Unity rendering and the transport. Practice saves and practice XP are untrusted. Reuse the existing Rtiqa account and game services only through an approved contract. Do not enable paid services, fake online features or production deployment.
 
-Keep mission logic independent of rendering and transport. Treat local practice saves and scores as untrusted. Do not add fake multiplayer, authentication, server rewards or a production deployment. Add automated tests for changed gameplay rules. Run npm ci and npm run check before reporting a change as verified. Work on the requested branch, and do not modify main, merge, publish a release or open a PR unless the owner asks.
+Run the .NET domain runner and structural validation for changes. For Unity changes, run Editor/PlayMode and a target Android build when a licensed Editor and modules are available; explicitly report any unverified checks. Work on the requested branch. Do not modify main, merge, open a PR or publish without the owner asking.

@@ -1,29 +1,29 @@
-# Architecture
+# Unity architecture
 
-## Current web foundation
+## Engine and client
 
-Three.js is the initial rendering technology to support browser-based iteration and the planned Google AI Studio workflow. Vite provides a repeatable local build. Evaluate native engine and deployment choices against device performance, animation, physics, tooling, multiplayer, accessibility, offline usage and team capacity before committing to a production client. The current prototype does not establish that a web renderer meets worldwide production requirements.
+Unity 6.3 LTS and URP are the approved client engine. The fixed editor version is recorded in ProjectSettings. The first training district uses a Unity scene, CharacterController and colliders, a third-person follow camera, procedural meshes, UI controls and reusable shared materials. The editor initializer prepares URP assets with lower render scale, 2x MSAA, HDR disabled, limited shadow distance, and a 1024-pixel main shadow map. The runtime targets 30fps. These are initial design settings, not measured performance guarantees.
 
-The pure mission state and content IDs are independent of Three.js. The renderer visualizes that state. The app translates keyboard/touch input into state transitions and presents localized controls. Browser storage is versioned, treated as untrusted, and restricted to solo practice. It is not a secure database. No account identity or personal information is stored.
+## Module boundaries
 
-## Target boundaries
-
-| Component | Responsibility |
+| Assembly or folder | Responsibility |
 | --- | --- |
-| World client | Rendering, camera, movement, animation, inventory UI and accessibility |
-| Game rules | Validated mission state, objectives, content IDs, progression and deterministic rules |
-| Content | Regions, missions, items, translations, educational review and asset licensing |
-| Persistence | Versioned local practice saves and later authenticated sync |
-| Game server (planned) | Authoritative session state, validated actions, replay prevention, match coordination |
-| Rtiqa integration (planned) | Shared account authorization, approved achievement and tournament contract |
+| Core | Engine-independent item definitions, region bounds, mission progression, practice rewards, validated snapshots and service interfaces |
+| Runtime | Unity world presentation, movement, camera, pickups, UI input, practice persistence |
+| Editor | Idempotent URP and project preparation and build prerequisites |
+| Tests and PlayModeTests | Unity-oriented mission and scene smoke tests |
+| tests/Domain | Dependency-free .NET runner for the same C# domain implementation |
 
-Scale by independently streamable regions and content bundles, not a single enormous scene. Use documented units and coordinate systems. Profile rendering on low-memory Android devices. Add level-of-detail, instancing, compressed assets and device quality levels where measurements justify them. Keep mission rules separate from network transport and rendering. Do not trust client-supplied XP or completion in online play.
+The region is currently a single bounded practice area. Future regions should use versioned ScriptableObject/content catalogs, async scene loading, pooling, Addressables when measured needs justify them, and original art/animations. Do not put multiplayer transport or account credentials in rendering components. A server-authoritative session and match simulation must be designed separately.
 
-## Security and operations
+## Quality and accessibility
 
-- No production secrets or service credentials in source or browser bundles.
-- Validate backend authorization, request size, mission IDs and event ordering before awarding server-side rewards.
-- Separate private sessions, practice progress and verified competitive outcomes.
-- Offline practice should remain useful; build explicit conflict reconciliation and replay-safe sync later.
-- All production deployment and external service spending require the project owner's decision.
-- Maintain dependency locks, security checks, original assets and tests with each change.
+Reuse materials and primitive meshes, avoid one-off materials per pickup, avoid per-frame HUD rebuilding, profile frame time and memory on a low-end Android device before increasing density, and use region streaming/LOD/compressed textures as maps expand. A basic camera and movement controller are in scope now; skeletal animation, vehicles, camera orbit and a complete city require additional development.
+
+UI text is provided in Arabic and English; legacy Unity UI is only an initial presentation layer. Arabic glyph shaping, bidirectional text, fonts and screen-reader accessibility must be verified and improved using a suitable Unity text system before release. The current layout targets landscape.
+
+Local practice data is intentionally untrusted, bounded and versioned. Account auth and multiplayer are not enabled. Store no tokens in PlayerPrefs. Do not send client-generated training XP to the server as verified achievements. See INTEGRATION.md.
+
+## Build boundary
+
+Editor-generated URP resources and package resolution must be verified using the pinned Editor with a valid license. The current hosted workspace can verify C# domain tests and project structure, but lacks Unity Editor. CI runs domain tests and CodeQL for actions and C# without a Unity license secret; no-build C# analysis cannot fully resolve generated Unity assemblies. Add a licensed Editor runner later with owner-controlled credentials and platform modules; never commit a license file or signing secret.

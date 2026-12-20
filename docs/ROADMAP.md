@@ -1,13 +1,13 @@
 # Delivery roadmap
 
-| Phase | Acceptance |
+| Stage | Acceptance |
 | --- | --- |
-| Foundation (current) | Clean standalone repository, build, tested mission rules, playable training area, Arabic/English UI, mobile/keyboard movement |
-| First city | Complete authored story, original characters and art, city exploration, science missions, multiple educational items, vehicle navigation, accessibility and measured entry-level Android performance |
-| Expansion | Versioned, reviewed content packs with multiple regions, subjects, quests, achievements, richer animation, physics and device quality settings |
-| Identity and sync | Approved integration with existing Rtiqa account/backend, authenticated versioned sync, offline recovery and security/child-safety testing |
-| Cooperative play | Authoritative sessions, safe communication choices, moderation, latency and disconnect recovery |
-| Global tournaments | Verified scores, fair matchmaking, age-appropriate competition, abuse and replay prevention, scalable load and operational testing |
-| Release | Supported platforms, signing, distribution, privacy, accessibility, educational review, performance, restore tests and owner approval |
+| Unity foundation (current) | Unity project, C# domain, training scene source, original primitives, basic controls, local mission, tests; verify import/PlayMode/Android |
+| First city | Complete story, world districts, original characters and animations, backpack/equipment progression, vehicle navigation, meaningful science challenges, tested accessibility and device performance |
+| Region expansion | Streamable regions, versioned content, authored curricula, quality settings, multiple educational subjects |
+| Identity and sync | Approved existing account integration, verified mission sessions, replay-safe synchronization and child-safety tests |
+| Cooperative play | Authoritative sessions, moderated age-appropriate interaction, team challenges, latency and reconnect recovery |
+| Global competitions | Verified scores, fair matchmaking, eligibility, abuse controls, load validation |
+| Release | Production signing, platform distribution, privacy, localization review, accessibility, performance and operational tests |
 
-The current starter is not an online service or a complete game. Deliver future phases as scoped, independently reviewed changes. Prioritize a complete first city before expanding the world.
+No cloud purchases or external asset purchases are assumed. Each phase has its own verified acceptance. The local training scene is the initial implementation; do not claim the larger world or online services are complete.
