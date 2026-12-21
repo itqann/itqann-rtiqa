@@ -84,7 +84,9 @@ export interface PersistedStore {
   reportsCount: number;
 }
 
-const DATA_DIR = path.resolve(process.cwd(), '.data');
+const DATA_DIR = process.env.RTIQA_DATA_DIR
+  ? path.resolve(process.env.RTIQA_DATA_DIR)
+  : path.resolve(process.cwd(), '.data');
 const STORE_PATH = path.join(DATA_DIR, 'rtiqa-store.json');
 const BACKUP_PATH = path.join(DATA_DIR, 'rtiqa-store.backup.json');
 

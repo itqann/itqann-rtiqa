@@ -68,9 +68,9 @@ function sanitizeDisplayName(raw: unknown): string {
     .replace(/[^\p{L}\p{N}\s\-_]/gu, '')
     .trim()
     .slice(0, 20);
-  if (cleaned.length < 2) return `Explorer-${Math.floor(100 + Math.random() * 899)}`;
+  if (cleaned.length < 2) return `Explorer-${crypto.randomInt(100, 999)}`;
   if (BLOCKED_WORDS.some((w) => cleaned.toLowerCase().includes(w))) {
-    return `Scholar-${Math.floor(100 + Math.random() * 899)}`;
+    return `Scholar-${crypto.randomInt(100, 999)}`;
   }
   return cleaned;
 }
@@ -117,7 +117,7 @@ const matchmakingQueue = new Map<string, { playerId: string; ws: WebSocket; mode
 function generateRoomCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let code = 'RTQ-';
-  for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
+  for (let i = 0; i < 4; i++) code += chars[crypto.randomInt(0, chars.length)];
   return rooms.has(code) ? generateRoomCode() : code;
 }
 
@@ -168,6 +168,26 @@ async function createServer() {
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+
+  // Per-IP HTTP rate limiter (sliding 60s window)
+  const httpHits = new Map<string, { count: number; resetAt: number }>();
+  app.use((req, res, next) => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const now = Date.now();
+    let rec = httpHits.get(ip);
+    if (!rec || now > rec.resetAt) {
+      rec = { count: 0, resetAt: now + 60_000 };
+      if (httpHits.size > 5000) httpHits.clear();
+      httpHits.set(ip, rec);
+    }
+    rec.count += 1;
+    const limit = req.path.startsWith('/api/') ? 240 : 600;
+    if (rec.count > limit) {
+      res.status(429).json({ error: 'rate_limited' });
+      return;
+    }
     next();
   });
 
@@ -352,7 +372,7 @@ async function createServer() {
       return;
     }
     const targetId = String(req.body?.friendId ?? '').trim().toUpperCase();
-    const target = store.accounts[targetId];
+    const target = Object.hasOwn(store.accounts, targetId) ? store.accounts[targetId] : undefined;
     if (!target || target.id === acc.id) {
       res.status(404).json({ error: 'explorer_not_found' });
       return;
@@ -405,7 +425,8 @@ async function createServer() {
       res.status(401).json({ error: 'unauthorized' });
       return;
     }
-    const club = store.clubs[String(req.params.id)];
+    const clubId = String(req.params.id || '');
+    const club = Object.hasOwn(store.clubs, clubId) ? store.clubs[clubId] : undefined;
     if (!club) {
       res.status(404).json({ error: 'club_not_found' });
       return;
@@ -690,13 +711,16 @@ async function createServer() {
           playerId,
         );
       } else if (type === 'chat:preset') {
-        const preset = SAFE_PRESET_MESSAGES[String(msg.presetId || '')];
+        const presetId = String(msg.presetId || '');
+        const preset = Object.hasOwn(SAFE_PRESET_MESSAGES, presetId)
+          ? SAFE_PRESET_MESSAGES[presetId]
+          : undefined;
         if (!preset) return;
         room.broadcast({
           type: 'chat:preset',
           fromId: playerId,
           displayName: acc.displayName,
-          presetId: msg.presetId,
+          presetId,
           textAr: preset.ar,
           textEn: preset.en,
         });

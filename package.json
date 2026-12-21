@@ -6,9 +6,13 @@
   "scripts": {
     "dev": "tsx server.ts",
     "build": "vite build",
+    "build:server": "esbuild server.ts server/persistence.ts server/matchRoomEngine.ts --bundle --platform=node --packages=external --outdir=/tmp/rtiqa-server-build --format=esm",
     "start": "NODE_ENV=production tsx server.ts",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
-    "lint": "tsc --noEmit",
+    "lint": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "lint:server": "tsc -p tsconfig.server.json --noEmit",
+    "validate:structure": "node tests/validate_structure.mjs",
+    "test:multiplayer": "node tests/run_ci_server_test.mjs",
     "cap:sync": "npm run build && npx cap sync android",
     "cap:open": "npx cap open android"
   },
@@ -34,5 +38,10 @@
     "@tailwindcss/vite": "^4.1.0",
     "typescript": "^5.7.3",
     "vite": "^6.2.0"
+  },
+  "overrides": {
+    "workbox-build": {
+      "glob": "^15.0.9"
+    }
   }
 }

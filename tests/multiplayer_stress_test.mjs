@@ -150,8 +150,6 @@ async function run() {
 
   // 5. Double-loot race condition test
   await delay(260);
-  // Move both players close to the first loot crate within valid speed (~10.7 m/s)
-  const crate = startMsg0.snapshot.loot[0];
   const walkTo = async (client, startX, startZ, targetX, targetZ) => {
     const dist = Math.hypot(targetX - startX, targetZ - startZ);
     const steps = Math.max(1, Math.ceil(dist / 1.5));
@@ -170,23 +168,51 @@ async function run() {
   };
   const p0Init = startMsg0.snapshot.room.players.find((p) => p.id === users[0].account.id);
   const p1Init = startMsg0.snapshot.room.players.find((p) => p.id === users[1].account.id);
-  await Promise.all([
-    walkTo(clients[0], p0Init.x, p0Init.z, crate.x, crate.z),
-    walkTo(clients[1], p1Init.x, p1Init.z, crate.x, crate.z),
-  ]);
-  await delay(120);
-  clients[0].clearMessages();
-  clients[1].clearMessages();
-  // Fire both pickup requests simultaneously
-  clients[0].send({ type: 'loot:pickup', lootId: crate.id });
-  clients[1].send({ type: 'loot:pickup', lootId: crate.id });
-  const lr0 = await clients[0].waitFor((m) => m.type === 'loot:result' && m.lootId === crate.id, 'loot:result[0]');
-  const lr1 = await clients[1].waitFor((m) => m.type === 'loot:result' && m.lootId === crate.id, 'loot:result[1]');
-  const winners = [lr0, lr1].filter((r) => r.ok === true);
-  assert(winners.length === 1, `Expected EXACTLY 1 loot winner, got ${winners.length} (${JSON.stringify([lr0, lr1])})`);
-  const loser = [lr0, lr1].find((r) => r.ok === false);
+  let cur0 = { x: p0Init.x, z: p0Init.z };
+  let cur1 = { x: p1Init.x, z: p1Init.z };
+
+  // Prefer crates closest to players (and avoid index 0 which scout bots always target first)
+  const openedLootIds = () =>
+    new Set(clients[0].messages.filter((m) => m.type === 'loot:opened').map((m) => m.lootId));
+
+  let raceCrate = null;
+  let raceResult = null;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const opened = openedLootIds();
+    const candidates = startMsg0.snapshot.loot
+      .filter((l) => !opened.has(l.id) && l.id !== 'srv-loot-1')
+      .sort((a, b) => Math.hypot(a.x - cur0.x, a.z - cur0.z) - Math.hypot(b.x - cur0.x, b.z - cur0.z));
+    assert(candidates.length > 0, 'No unopened loot crates left for race test');
+    const crate = candidates[0];
+
+    await Promise.all([
+      walkTo(clients[0], cur0.x, cur0.z, crate.x, crate.z),
+      walkTo(clients[1], cur1.x, cur1.z, crate.x, crate.z),
+    ]);
+    cur0 = { x: crate.x, z: crate.z };
+    cur1 = { x: crate.x, z: crate.z };
+    await delay(120);
+    clients[0].send({ type: 'loot:pickup', lootId: crate.id });
+    clients[1].send({ type: 'loot:pickup', lootId: crate.id });
+    const lr0 = await clients[0].waitFor((m) => m.type === 'loot:result' && m.lootId === crate.id, 'loot:result[0]');
+    const lr1 = await clients[1].waitFor((m) => m.type === 'loot:result' && m.lootId === crate.id, 'loot:result[1]');
+
+    const winners = [lr0, lr1].filter((r) => r.ok === true);
+    if (winners.length === 0 && lr0.error === 'loot_already_opened' && lr1.error === 'loot_already_opened') {
+      // A bot grabbed this crate mid-walk — try the next closest unopened crate
+      continue;
+    }
+    raceCrate = crate;
+    raceResult = [lr0, lr1];
+    break;
+  }
+
+  assert(raceCrate && raceResult, 'Failed to race on an unclaimed crate within 5 attempts');
+  const winners = raceResult.filter((r) => r.ok === true);
+  assert(winners.length === 1, `Expected EXACTLY 1 loot winner, got ${winners.length} (${JSON.stringify(raceResult)})`);
+  const loser = raceResult.find((r) => r.ok === false);
   assert(loser?.error === 'loot_already_opened', `Expected loot_already_opened for loser, got ${loser?.error}`);
-  step('5. Double-Loot Race Protection', `crate=${crate.id}, 1 winner / 1 rejected`);
+  step('5. Double-Loot Race Protection', `crate=${raceCrate.id}, 1 winner / 1 rejected`);
 
   // 6. Server-generated & Server-graded Scientific Duel (no leaked solution + anti-bot timing!)
   // Move player 0 right next to player 1 (both already near crate!) and request duel targeting player 1

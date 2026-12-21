@@ -1,26 +1,39 @@
-name: World domain quality and security
+name: Rtiqa World CI and security
 on:
   push:
-    branches: [main, feat/rtiqa-world-foundation]
+    branches: [main, feat/rtiqa-world-foundation, 'feat/**']
   pull_request:
     branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  domain:
-    name: C# domain tests
+  quality:
+    name: TypeScript, build, server & multiplayer tests
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          dotnet-version: '8.0.x'
-      - run: dotnet run --project tests/Domain/Domain.Tests.csproj --configuration Release
-      - run: python3 tests/validate_project.py
+          node-version: '22'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c968f0f08cb # v2
+      - name: Verify lockfile and install dependencies
+        run: bun install --frozen-lockfile
+      - name: Enforce dependency security gate (all severities)
+        run: bun audit
+      - name: TypeScript typecheck (client & server)
+        run: npm run lint
+      - name: Production web & PWA build
+        run: npm run build
+      - name: Server bundle syntax verification
+        run: npm run build:server
+      - name: Validate structure & preserved Unity migration package
+        run: npm run validate:structure
+      - name: Run authoritative multiplayer, anti-cheat & security tests
+        run: npm run test:multiplayer
   codeql:
     name: CodeQL (${{ matrix.language }})
     runs-on: ubuntu-latest
@@ -32,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [actions, csharp]
+        language: [actions, javascript-typescript]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

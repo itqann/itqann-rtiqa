@@ -6,12 +6,14 @@
 /[Bb]uild/
 /[Bb]uilds/
 *.csproj
-!tests/Domain/Domain.Tests.csproj
 *.sln
 *.slnx
 *.user
 **/bin/
 **/obj/
+node_modules/
+dist/
+.data/
 .vs/
 .idea/
 .DS_Store
@@ -22,4 +24,5 @@
 *.jks
 .env
 .env.*
+!.env.example
 TestResults/

@@ -1,41 +1,74 @@
-# Rtiqa World | رتقاء — عالم المغامرات
+# Rtiqa World | رتقاء — المعركة المعرفية العالمية
 
 Explore • Learn • Discover • Compete
 
-Rtiqa World is an original educational 3D adventure game for a worldwide audience. Players explore, collect backpacks, books, pencils and scientific tools, solve problems and compete through knowledge and cooperation. Android is the first target. The game is independent of the existing Rtiqa Global Android app.
+**Rtiqa World** is an original 3D educational adventure and competitive knowledge arena built for players worldwide. Players explore open worlds, collect backpacks, books, and scientific tools, collaborate in squads, solve interactive scientific duels, and compete through knowledge and strategy.
 
-## Unity foundation
+## Official v1.0 Stack
 
-This branch replaces the previous web prototype with a Unity project. It contains C# mission rules and a procedural training scene with a third-person explorer, collision-aware movement, camera, equipment pickups, inventory, practice XP, a circuit challenge, local save, and Arabic/English text. The world is a training area. Final art, Arabic shaping and accessibility, native device performance, multiplayer, and the shared account integration require further implementation and Unity verification.
+The active codebase uses **Three.js + WebGL**, **React 19 + TypeScript + Tailwind CSS**, an **Express + WebSocket** server-authoritative backend, **PWA** offline support, and **Capacitor** for Android packaging.
 
-- Unity **6.3 LTS, 6000.3.30f1**
-- Universal Render Pipeline **17.3.0**
-- C# isolated domain assembly and runtime components
-- No paid cloud services, production credentials, copied proprietary game assets or external asset packs
+- **Client**: `src/` — Three.js 3D world (`RtiqaWorldEngine.ts`), character rigs, biomes, weather/day-night cycle, scientific duels, Arabic/English/French/Spanish UI (`src/core/i18n.ts`), PWA install/offline hooks.
+- **Authoritative Server**: `server.ts`, `server/matchRoomEngine.ts`, `server/persistence.ts` — `10Hz` server simulation, global matchmaking queue, private/public rooms, 20 race-safe loot crates, server-generated & server-graded scientific duels (no solutions sent to clients), anti-bot timing checks, speed-clamp anti-cheat, per-socket rate limiting, SHA-256 hashed session tokens, `90s` disconnect/reconnect snapshots, and child-safe preset messaging.
+- **Database Readiness**: PostgreSQL / Supabase compatible schema in `server/schema.sql`, designed to align with the existing Rtiqa Ktor/PostgreSQL backend (`docs/BACKEND_AND_DATABASE_AUDIT.md`, `docs/INTEGRATION.md`). No Firebase or paid services are enabled. Local preview defaults to atomic JSON storage with backup recovery (`RTIQA_DATA_DIR`).
+- **Preserved Unity Future Plan**: The future Unity 6.3 LTS (`C#` + URP) migration plan, layout exports, asset checklist, and pure domain stubs are preserved untouched in `/unity_migration/`.
 
-## Open the project
+## Prerequisites & Local Development
 
-1. Install Unity Hub and Unity Editor 6000.3.30f1, selecting Android Build Support, SDK/NDK Tools and OpenJDK if developing for Android. Use an eligible Unity license.
-2. Clone this branch and use Hub's **Add project from disk** to select the repository root (the folder containing Assets, Packages and ProjectSettings).
-3. On first import, let Unity resolve packages and compile. The editor setup creates the version-specific URP pipeline, renderer and shared material. If needed, choose **Rtiqa World > Prepare foundation**.
-4. Open `Assets/RtiqaWorld/Scenes/TrainingCity.unity` and press Play.
-5. Use WASD, arrow keys, or touch direction controls. Gather four tools and use the station interaction button or E. The challenge is a safe conceptual simulation, never a real-world high-voltage repair.
-
-The setup generates Unity serialization files and a package lock after import; review and commit those files once the project has been verified in the licensed Editor. Existing valid generated pipeline data is preserved on repeated preparation. Missing renderer references are repaired with a project-owned renderer asset. Builds require a valid persistent default renderer, active URP quality override, Lit material and enabled training scene. Configuration conflicts are reported rather than overwritten. Use the legacy input handler for the current keyboard and touch prototype. In Player Settings, verify Active Input Handling is Input Manager (Old) or Both before running; the project has no external input package.
-
-## Verification
-
-Run the real domain code without a licensed Unity installation using .NET 8:
+- **Node.js** `22.x`
+- **Bun** `1.x` (lockfile: `bun.lock`)
 
 ```sh
-dotnet run --project tests/Domain/Domain.Tests.csproj --configuration Release
-python3 tests/validate_project.py
+# Install exact locked dependencies
+bun install --frozen-lockfile
+
+# Start development server (Express + WebSocket + Vite middleware on port 3000)
+npm run dev
 ```
 
-In a configured Unity Editor, use Window > General > Test Runner and run EditMode and PlayMode. The included PlayMode smoke test loads the training scene and checks the world, player, camera, HUD, movement, world boundaries and local save decoding. The branch CI runs the independent domain and structural checks and CodeQL; it does not substitute for Unity tests. Unity package resolution, Editor compilation, render pipeline import, PlayMode tests and Android build must be verified before treating this foundation as production-ready. The .NET runner does not test Unity engine APIs or rendering.
+Copy `.env.example` to `.env` only when connecting an external backend or database (`RTIQA_BACKEND_URL`, `DATABASE_URL`). Never commit real credentials.
 
-See [game vision](docs/GAME_VISION.md), [architecture](docs/ARCHITECTURE.md), [Rtiqa integration](docs/INTEGRATION.md), and [roadmap](docs/ROADMAP.md).
+## Verification & CI Checks
+
+Run the full CI verification suite locally:
+
+```sh
+# 1. Dependency lockfile & security audit
+bun install --frozen-lockfile
+bun audit
+
+# 2. Strict TypeScript checks (client & server)
+npm run lint
+
+# 3. Production web & PWA build
+npm run build
+
+# 4. Server bundle syntax check
+npm run build:server
+
+# 5. Structure & preserved Unity migration package validation
+npm run validate:structure
+
+# 6. Authoritative multiplayer, anti-cheat, reconnect & stress tests (11/11)
+npm run test:multiplayer
+```
+
+GitHub Actions (`.github/workflows/quality-security.yml`) runs these checks on pushes and pull requests alongside **CodeQL (`actions`, `javascript-typescript`)** using `security-extended` queries.
+
+## Android Packaging (Capacitor)
+
+See [Android Capacitor Build Guide](docs/ANDROID_CAPACITOR_BUILD.md). Production APK/AAB signing and real-device performance QA must be completed in Android Studio before public release.
+
+## Documentation
+
+- [Game Vision](docs/GAME_VISION.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Rtiqa Backend Integration](docs/INTEGRATION.md)
+- [Backend & Database Audit](docs/BACKEND_AND_DATABASE_AUDIT.md)
+- [Android Capacitor Build](docs/ANDROID_CAPACITOR_BUILD.md)
+- [Unity 6.3 LTS Migration Plan (Preserved)](unity_migration/MIGRATION_PLAN.md)
+- [Roadmap](docs/ROADMAP.md)
 
 ## License
 
-See [LICENSE](LICENSE). Use only assets with documented permission and attribution.
+See [LICENSE](LICENSE). Use only original or properly licensed assets with documented attribution.
