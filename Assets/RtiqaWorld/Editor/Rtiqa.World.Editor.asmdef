@@ -1,6 +1,0 @@
-{
-  "name": "Rtiqa.World.Editor",
-  "rootNamespace": "Rtiqa.World.Editor",
-  "references": ["Rtiqa.World.Core", "Rtiqa.World.Runtime", "Unity.RenderPipelines.Universal.Runtime", "Unity.RenderPipelines.Core.Runtime"],
-  "includePlatforms": ["Editor"]
-}

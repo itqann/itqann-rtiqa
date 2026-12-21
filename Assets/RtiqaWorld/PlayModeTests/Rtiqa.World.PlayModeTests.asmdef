@@ -1,9 +1,0 @@
-{
-  "name": "Rtiqa.World.PlayModeTests",
-  "references": ["Rtiqa.World.Core", "Rtiqa.World.Runtime", "UnityEngine.TestRunner"],
-  "optionalUnityReferences": ["TestAssemblies"],
-  "autoReferenced": false,
-  "overrideReferences": true,
-  "precompiledReferences": ["nunit.framework.dll"],
-  "defineConstraints": ["UNITY_INCLUDE_TESTS"]
-}

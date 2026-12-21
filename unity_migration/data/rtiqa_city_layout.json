@@ -1,0 +1,331 @@
+{
+  "schemaVersion": 1,
+  "source": "src/world/cityLayout.ts (reference prototype)",
+  "river": {
+    "zCenter": 14,
+    "halfWidth": 5.2,
+    "bridgeXCenters": [
+      0,
+      -34,
+      34
+    ],
+    "bridgeHalfWidth": 4.5
+  },
+  "wallThickness": 0.55,
+  "doorHalfWidth": 2.4,
+  "recallStations": [
+    {
+      "id": "recall-academy",
+      "x": -16,
+      "z": 4,
+      "nameAr": "محطة استدعاء الأكاديمية",
+      "nameEn": "Academy Recall"
+    },
+    {
+      "id": "recall-park",
+      "x": -34,
+      "z": 34,
+      "nameAr": "محطة استدعاء الحديقة",
+      "nameEn": "Eco-Park Recall"
+    },
+    {
+      "id": "recall-labs",
+      "x": 34,
+      "z": -12,
+      "nameAr": "محطة استدعاء المختبرات",
+      "nameEn": "Labs Recall"
+    }
+  ],
+  "buildings": [
+    {
+      "id": "academy-main",
+      "x": 0,
+      "z": -6,
+      "halfW": 10.5,
+      "halfD": 8.5,
+      "height": 7.2,
+      "kind": "academy",
+      "colorHex": "#e6e4db",
+      "accentHex": "#0d9488",
+      "enterable": true,
+      "doorSide": "south"
+    },
+    {
+      "id": "lib-main",
+      "x": -40,
+      "z": -28,
+      "halfW": 9,
+      "halfD": 7,
+      "height": 6.8,
+      "kind": "library",
+      "colorHex": "#dccfc0",
+      "accentHex": "#b45309",
+      "enterable": true,
+      "doorSide": "south"
+    },
+    {
+      "id": "lab-hangar",
+      "x": 32,
+      "z": -44,
+      "halfW": 8.5,
+      "halfD": 6.5,
+      "height": 6.4,
+      "kind": "lab",
+      "colorHex": "#c9d4d8",
+      "accentHex": "#06b6d4",
+      "enterable": true,
+      "doorSide": "south"
+    },
+    {
+      "id": "energy-core",
+      "x": 44,
+      "z": 36,
+      "halfW": 8,
+      "halfD": 6.5,
+      "height": 6.2,
+      "kind": "energy",
+      "colorHex": "#c4d4d8",
+      "accentHex": "#10b981",
+      "enterable": true,
+      "doorSide": "west"
+    },
+    {
+      "id": "academy-east",
+      "x": 16,
+      "z": -12,
+      "halfW": 4.2,
+      "halfD": 4.2,
+      "height": 9.5,
+      "kind": "lab",
+      "colorHex": "#cbd7dc",
+      "accentHex": "#0ea5e9",
+      "enterable": false,
+      "doorSide": null
+    },
+    {
+      "id": "academy-west",
+      "x": -16,
+      "z": -12,
+      "halfW": 4.2,
+      "halfD": 4.2,
+      "height": 9,
+      "kind": "library",
+      "colorHex": "#d9d2c4",
+      "accentHex": "#d97706",
+      "enterable": false,
+      "doorSide": null
+    },
+    {
+      "id": "lib-annex",
+      "x": -57,
+      "z": -18,
+      "halfW": 5,
+      "halfD": 6,
+      "height": 7.5,
+      "kind": "house",
+      "colorHex": "#d7dfe2",
+      "accentHex": "#3b82f6",
+      "enterable": false,
+      "doorSide": null
+    },
+    {
+      "id": "lib-hall",
+      "x": -28,
+      "z": -48,
+      "halfW": 6,
+      "halfD": 5,
+      "height": 12,
+      "kind": "tower",
+      "colorHex": "#b9ccd4",
+      "accentHex": "#0284c7",
+      "enterable": false,
+      "doorSide": null
+    },
+    {
+      "id": "lab-tower-1",
+      "x": 42,
+      "z": -26,
+      "halfW": 6,
+      "halfD": 6,
+      "height": 20,
+      "kind": "tower",
+      "colorHex": "#8ea7b5",
+      "accentHex": "#06b6d4",
+      "enterable": false,
+      "doorSide": null
+    },
+    {
+      "id": "lab-tower-2",
+      "x": 56,
+      "z": -16,
+      "halfW": 5.5,
+      "halfD": 5.5,
+      "height": 15,
+      "kind": "lab",
+      "colorHex": "#aabcc6",
+      "accentHex": "#14b8a6",
+      "enterable": false,
+      "doorSide": null
+    },
+    {
+      "id": "obs-base",
+      "x": 0,
+      "z": -56,
+      "halfW": 6,
+      "halfD": 6,
+      "height": 7.5,
+      "kind": "observatory",
+      "colorHex": "#d8dce0",
+      "accentHex": "#f59e0b",
+      "enterable": false,
+      "doorSide": null
+    },
+    {
+      "id": "energy-sub",
+      "x": 60,
+      "z": 48,
+      "halfW": 4.5,
+      "halfD": 4.5,
+      "height": 6,
+      "kind": "energy",
+      "colorHex": "#adc2c8",
+      "accentHex": "#f59e0b",
+      "enterable": false,
+      "doorSide": null
+    },
+    {
+      "id": "civic-1",
+      "x": -54,
+      "z": 34,
+      "halfW": 5,
+      "halfD": 5,
+      "height": 8.5,
+      "kind": "house",
+      "colorHex": "#d8dad6",
+      "accentHex": "#10b981",
+      "enterable": false,
+      "doorSide": null
+    },
+    {
+      "id": "civic-2",
+      "x": -46,
+      "z": 52,
+      "halfW": 6,
+      "halfD": 4.5,
+      "height": 7,
+      "kind": "house",
+      "colorHex": "#e2dfd5",
+      "accentHex": "#f59e0b",
+      "enterable": false,
+      "doorSide": null
+    },
+    {
+      "id": "civic-3",
+      "x": -16,
+      "z": 52,
+      "halfW": 5.5,
+      "halfD": 4.5,
+      "height": 10.5,
+      "kind": "tower",
+      "colorHex": "#bacbd1",
+      "accentHex": "#0ea5e9",
+      "enterable": false,
+      "doorSide": null
+    },
+    {
+      "id": "civic-4",
+      "x": 18,
+      "z": 50,
+      "halfW": 5.5,
+      "halfD": 4.5,
+      "height": 12.5,
+      "kind": "tower",
+      "colorHex": "#aabdc5",
+      "accentHex": "#14b8a6",
+      "enterable": false,
+      "doorSide": null
+    }
+  ],
+  "vehiclePaths": [
+    {
+      "id": "v1",
+      "axis": "x",
+      "laneOffset": 24.5,
+      "dir": 1,
+      "speed": 9.5,
+      "colorHex": "#10b981",
+      "kind": "shuttle",
+      "initialPos": -40
+    },
+    {
+      "id": "v2",
+      "axis": "x",
+      "laneOffset": 27.5,
+      "dir": -1,
+      "speed": 12,
+      "colorHex": "#f59e0b",
+      "kind": "eco-car",
+      "initialPos": 28
+    },
+    {
+      "id": "v3",
+      "axis": "x",
+      "laneOffset": -19.5,
+      "dir": 1,
+      "speed": 10.5,
+      "colorHex": "#0ea5e9",
+      "kind": "eco-car",
+      "initialPos": -12
+    },
+    {
+      "id": "v4",
+      "axis": "x",
+      "laneOffset": -22.5,
+      "dir": -1,
+      "speed": 14,
+      "colorHex": "#2dd4bf",
+      "kind": "bike",
+      "initialPos": 38
+    },
+    {
+      "id": "v5",
+      "axis": "z",
+      "laneOffset": 22.5,
+      "dir": 1,
+      "speed": 13.5,
+      "colorHex": "#6366f1",
+      "kind": "bike",
+      "initialPos": -32
+    },
+    {
+      "id": "v6",
+      "axis": "z",
+      "laneOffset": -22.5,
+      "dir": -1,
+      "speed": 9.5,
+      "colorHex": "#e2e8f0",
+      "kind": "eco-car",
+      "initialPos": 22
+    },
+    {
+      "id": "boat-1",
+      "axis": "x",
+      "laneOffset": 14,
+      "dir": 1,
+      "speed": 7.5,
+      "colorHex": "#0284c7",
+      "kind": "boat",
+      "initialPos": -16
+    },
+    {
+      "id": "boat-2",
+      "axis": "x",
+      "laneOffset": 14,
+      "dir": -1,
+      "speed": 7.5,
+      "colorHex": "#f97316",
+      "kind": "boat",
+      "initialPos": 18
+    }
+  ]
+}

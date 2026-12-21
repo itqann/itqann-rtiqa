@@ -1,0 +1,39 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #0b161c;
+    color: #eef5f4;
+    font-family: "Cairo", "Plus Jakarta Sans", "Segoe UI", Tahoma, sans-serif;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .font-mono-num {
+    font-family: "IBM Plex Mono", "Cairo", monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Custom sleek scrollbar for drawers & modals */
+.rtiqa-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.rtiqa-scroll::-webkit-scrollbar-track {
+  background: rgba(15, 29, 36, 0.5);
+}
+.rtiqa-scroll::-webkit-scrollbar-thumb {
+  background: rgba(94, 234, 212, 0.35);
+  border-radius: 3px;
+}
+.rtiqa-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(94, 234, 212, 0.6);
+}
