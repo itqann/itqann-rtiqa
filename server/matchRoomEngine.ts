@@ -4,7 +4,15 @@ import { MapId, MatchMode, PersistenceManager } from './persistence';
 
 export type ResonanceElement = 'physics' | 'optics' | 'energy';
 export type AiArchetype = 'strategist' | 'scout' | 'guardian' | 'scholar';
-export type ChallengeKind = 'bridge' | 'optics' | 'water' | 'energy' | 'triangulation';
+export type ChallengeKind =
+  | 'bridge'
+  | 'optics'
+  | 'water'
+  | 'energy'
+  | 'triangulation'
+  | 'chemistry'
+  | 'coding'
+  | 'linguistics';
 
 const RECALL_STATIONS = [
   { id: 'recall-academy', x: -16, z: 4 },
@@ -376,9 +384,9 @@ export class AuthoritativeRoom {
     if (!p || p.status === 'eliminated') return false;
     const now = Date.now();
     const dt = Math.max(0.05, (now - p.lastMoveAt) / 1000);
-    const nx = Math.max(-76, Math.min(76, Number(nxRaw) || 0));
+    const nx = Math.max(-84, Math.min(84, Number(nxRaw) || 0));
     const ny = Math.max(-2, Math.min(80, Number(nyRaw) || 0));
-    const nz = Math.max(-76, Math.min(76, Number(nzRaw) || 0));
+    const nz = Math.max(-84, Math.min(84, Number(nzRaw) || 0));
     const dist = Math.hypot(nx - p.x, nz - p.z);
     const maxSpeed = p.y > 10 ? 55 : 28; // allow skydiving & vehicles
 
@@ -501,7 +509,16 @@ export class AuthoritativeRoom {
     const defender = defenderId ? this.participants.get(defenderId) : this.findNearestRival(attacker, 16);
     if (!defender || defender.status !== 'alive' || defender.teamId === attacker.teamId) return null;
 
-    const kinds: ChallengeKind[] = ['bridge', 'optics', 'water', 'energy', 'triangulation'];
+    const kinds: ChallengeKind[] = [
+      'bridge',
+      'optics',
+      'water',
+      'energy',
+      'triangulation',
+      'chemistry',
+      'coding',
+      'linguistics',
+    ];
     const kind = kinds[Math.floor(Math.random() * kinds.length)];
     const id = `duel-${crypto.randomBytes(4).toString('hex')}`;
     let duel: PendingDuel;
@@ -536,6 +553,78 @@ export class AuthoritativeRoom {
           distB: Number(Math.hypot(tx - 6, ty).toFixed(2)),
         },
         expectedPair: [tx, ty],
+        createdAt: Date.now(),
+      };
+    } else if (kind === 'chemistry') {
+      const presets = [
+        { targetPh: 8.0, targetCatalyst: 2 },
+        { targetPh: 8.5, targetCatalyst: 3 },
+        { targetPh: 5.5, targetCatalyst: 4 },
+      ];
+      const pick = presets[Math.floor(Math.random() * presets.length)];
+      duel = {
+        id, attackerId, defenderId: defender.id, kind,
+        prompt: {
+          titleAr: 'مختبر الكيمياء وتوازن الحموضة',
+          titleEn: 'Chemistry Lab Reaction Balance',
+          targetPh: pick.targetPh,
+          targetCatalyst: pick.targetCatalyst,
+        },
+        createdAt: Date.now(),
+      };
+    } else if (kind === 'coding') {
+      duel = {
+        id, attackerId, defenderId: defender.id, kind,
+        prompt: {
+          titleAr: 'برمجة المستكشف الآلي',
+          titleEn: 'Algorithmic Rover Routing',
+          gridSize: 5,
+          startX: 0,
+          startY: 2,
+          startDir: 0,
+          goalX: 3,
+          goalY: 1,
+          obstacles: [[1, 1], [2, 3]],
+          maxSteps: 8,
+        },
+        createdAt: Date.now(),
+      };
+    } else if (kind === 'linguistics') {
+      const qBank = [
+        {
+          promptAr: 'ما الجذر اللغوي العربي المشترك لكلمة «الخوارزميات» (Algorithms)؟',
+          promptEn: 'Which scholar gave his name to the word "Algorithm"?',
+          options: [
+            { ar: 'محمد بن موسى الخوارزمي', en: 'Muhammad ibn Musa al-Khwarizmi' },
+            { ar: 'ابن بطوطة', en: 'Ibn Battuta' },
+            { ar: 'المتنبي', en: 'Al-Mutanabbi' },
+            { ar: 'كليوباترا', en: 'Cleopatra' },
+          ],
+          correctIndex: 0,
+        },
+        {
+          promptAr: 'ما الأصل اللغوي العالمي لكلمة «Algebra»؟',
+          promptEn: 'What Arabic scientific term evolved into "Algebra"?',
+          options: [
+            { ar: 'الجَبر (استعادة التوازن)', en: 'Al-Jabr (Restoration / Balancing)' },
+            { ar: 'الهندسة', en: 'Handasa' },
+            { ar: 'الفلك', en: 'Falak' },
+            { ar: 'البوصلة', en: 'Bawsala' },
+          ],
+          correctIndex: 0,
+        },
+      ];
+      const q = qBank[Math.floor(Math.random() * qBank.length)];
+      duel = {
+        id, attackerId, defenderId: defender.id, kind,
+        prompt: {
+          titleAr: 'فك شيفرة الجذور والحضارة',
+          titleEn: 'Roots & Heritage Cipher',
+          promptAr: q.promptAr,
+          promptEn: q.promptEn,
+          options: q.options,
+        },
+        expectedNumeric: q.correctIndex,
         createdAt: Date.now(),
       };
     } else {
@@ -574,7 +663,41 @@ export class AuthoritativeRoom {
     if (!attacker || !defender) return { ok: false, error: 'participant_missing' };
 
     let correct = false;
-    if (duel.expectedPair && Array.isArray(answer) && answer.length === 2) {
+    if (duel.kind === 'chemistry' && answer && typeof answer === 'object') {
+      const a = answer as { baseDrops?: number; acidDrops?: number; catalyst?: number };
+      const ph = Number(Math.max(1, Math.min(14, 7 + ((Number(a.baseDrops) || 0) - (Number(a.acidDrops) || 0)) * 0.5)).toFixed(1));
+      correct =
+        Math.abs(ph - Number(duel.prompt.targetPh)) <= 0.1 &&
+        Number(a.catalyst) === Number(duel.prompt.targetCatalyst);
+    } else if (duel.kind === 'coding' && Array.isArray(answer)) {
+      const gridSize = Number(duel.prompt.gridSize) || 5;
+      let rx = Number(duel.prompt.startX) || 0;
+      let ry = Number(duel.prompt.startY) || 0;
+      let dir = Number(duel.prompt.startDir) || 0;
+      const goalX = Number(duel.prompt.goalX);
+      const goalY = Number(duel.prompt.goalY);
+      const maxSteps = Number(duel.prompt.maxSteps) || 10;
+      const obs = new Set(
+        ((duel.prompt.obstacles as [number, number][]) || []).map(([ox, oy]) => `${ox},${oy}`),
+      );
+      const dirs: [number, number][] = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+      let crashed = false;
+      for (const cmd of answer.slice(0, maxSteps)) {
+        if (cmd === 'L') dir = (dir + 3) % 4;
+        else if (cmd === 'R') dir = (dir + 1) % 4;
+        else if (cmd === 'F') {
+          const [dx, dy] = dirs[dir];
+          rx += dx;
+          ry += dy;
+          if (rx < 0 || rx >= gridSize || ry < 0 || ry >= gridSize || obs.has(`${rx},${ry}`)) {
+            crashed = true;
+            break;
+          }
+          if (rx === goalX && ry === goalY) break;
+        }
+      }
+      correct = !crashed && rx === goalX && ry === goalY;
+    } else if (duel.expectedPair && Array.isArray(answer) && answer.length === 2) {
       correct = Number(answer[0]) === duel.expectedPair[0] && Number(answer[1]) === duel.expectedPair[1];
     } else if (duel.expectedNumeric !== undefined) {
       correct = Math.abs(Number(answer) - duel.expectedNumeric) <= 0.15;
@@ -746,8 +869,8 @@ export class AuthoritativeRoom {
     const d = Math.hypot(dx, dz);
     if (d > 1.2) {
       const speed = bot.archetype === 'scout' ? 6.2 : 4.8;
-      bot.x = Math.max(-72, Math.min(72, bot.x + (dx / d) * speed * dt));
-      bot.z = Math.max(-72, Math.min(72, bot.z + (dz / d) * speed * dt));
+      bot.x = Math.max(-80, Math.min(80, bot.x + (dx / d) * speed * dt));
+      bot.z = Math.max(-80, Math.min(80, bot.z + (dz / d) * speed * dt));
       bot.heading = Math.atan2(dx, dz);
     }
 

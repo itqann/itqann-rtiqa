@@ -12,6 +12,14 @@ import {
   PersistenceManager,
 } from './server/persistence';
 import { AuthoritativeRoom } from './server/matchRoomEngine';
+import {
+  ArenaRobotSnapshot,
+  EnergyPolicy,
+  ObstaclePolicy,
+  RivalPolicy,
+  RobotBehaviorId,
+  simulateRobotArenaMatch,
+} from './src/core/advancedAiSystems';
 
 const PORT = Number(process.env.PORT || 3000);
 const isProd = process.env.NODE_ENV === 'production';
@@ -108,6 +116,7 @@ function publicAccountView(acc: ExplorerAccount) {
     friends: acc.friends,
     registeredTournaments: acc.registeredTournaments,
     completedDailyIds: acc.completedDailyIds,
+    profileState: acc.profileState ?? null,
   };
 }
 
@@ -284,6 +293,334 @@ async function createServer() {
     res.json({ rooms: list, queuedPlayers: matchmakingQueue.size, presets: SAFE_PRESET_MESSAGES });
   });
 
+  app.get('/api/v1/world/live-feed', (_req: Request, res: Response) => {
+    const now = Date.now();
+    const onlineExplorers = Object.values(store.accounts).filter((a) => now - a.lastSeenAt < 180_000).length;
+    const activePublicRooms = Array.from(rooms.values())
+      .filter((r) => r.isPublic && r.participants.size < r.maxPlayers)
+      .map((r) => r.serializeRoomSummary())
+      .slice(0, 12);
+    res.json({
+      serverAuthoritative: true,
+      activeRooms: rooms.size,
+      queuedPlayers: matchmakingQueue.size,
+      onlineExplorers: Math.max(onlineExplorers, activePublicRooms.reduce((sum, r) => sum + r.playerCount, 0)),
+      totalExplorers: Object.keys(store.accounts).length,
+      openRooms: activePublicRooms,
+      feed: store.worldFeed.slice(-14).reverse(),
+      presets: SAFE_PRESET_MESSAGES,
+    });
+  });
+
+  app.get('/api/v1/world/global-events', (req: Request, res: Response) => {
+    const acc = getAuthAccount(req);
+    const events = (store.globalEvents ?? []).map((ev) => ({
+      id: ev.id,
+      titleAr: ev.titleAr,
+      titleEn: ev.titleEn,
+      descAr: ev.descAr,
+      descEn: ev.descEn,
+      goal: ev.goal,
+      progress: ev.progress,
+      rewardCoins: ev.rewardCoins,
+      rewardXp: ev.rewardXp,
+      myContribution: acc ? ev.contributors[acc.id] ?? 0 : 0,
+      contributorCount: Object.keys(ev.contributors).length,
+      completed: ev.progress >= ev.goal,
+    }));
+    res.json({ events });
+  });
+
+  app.post('/api/v1/world/global-events/contribute', (req: Request, res: Response) => {
+    const acc = getAuthAccount(req);
+    if (!acc) {
+      res.status(401).json({ error: 'unauthorized' });
+      return;
+    }
+    const eventId = typeof req.body?.eventId === 'string' ? req.body.eventId : '';
+    const rawPts = Number(req.body?.points);
+    const points = Number.isFinite(rawPts) ? Math.max(1, Math.min(10, Math.floor(rawPts))) : 1;
+    const target = (store.globalEvents ?? []).find((e) => e.id === eventId);
+    if (!target) {
+      res.status(404).json({ error: 'event_not_found' });
+      return;
+    }
+    const prevMy = target.contributors[acc.id] ?? 0;
+    const wasCompleted = target.progress >= target.goal;
+    target.progress = Math.min(target.goal, target.progress + points);
+    target.contributors[acc.id] = prevMy + points;
+    acc.seasonXp += points * 8;
+    persistence.pushWorldFeed({
+      kind: 'club',
+      actorName: acc.displayName,
+      textAr: `ساهم ${acc.displayName} في «${target.titleAr}» (+${points})`,
+      textEn: `${acc.displayName} contributed +${points} to ${target.titleEn}`,
+    });
+    if (!wasCompleted && target.progress >= target.goal) {
+      persistence.pushWorldFeed({
+        kind: 'match',
+        actorName: acc.displayName,
+        textAr: `اكتمل الحدث العالمي «${target.titleAr}» بتعاون الجميع!`,
+        textEn: `Global event "${target.titleEn}" reached its community goal!`,
+      });
+    }
+    persistence.scheduleSave();
+    res.json({
+      ok: true,
+      event: {
+        id: target.id,
+        titleAr: target.titleAr,
+        titleEn: target.titleEn,
+        descAr: target.descAr,
+        descEn: target.descEn,
+        goal: target.goal,
+        progress: target.progress,
+        rewardCoins: target.rewardCoins,
+        rewardXp: target.rewardXp,
+        myContribution: target.contributors[acc.id],
+        contributorCount: Object.keys(target.contributors).length,
+        completed: target.progress >= target.goal,
+      },
+    });
+  });
+
+  app.get('/api/v1/world/incidents', (req: Request, res: Response) => {
+    const acc = getAuthAccount(req);
+    const incidents = (store.cityIncidents ?? []).map((inc) => ({
+      id: inc.id,
+      titleAr: inc.titleAr,
+      titleEn: inc.titleEn,
+      descAr: inc.descAr,
+      descEn: inc.descEn,
+      districtAr: inc.districtAr,
+      districtEn: inc.districtEn,
+      x: inc.x,
+      z: inc.z,
+      colorHex: inc.colorHex,
+      goal: inc.goal,
+      progress: inc.progress,
+      solutions: inc.solutions,
+      myContribution: acc ? inc.contributors[acc.id] ?? 0 : 0,
+      completed: inc.progress >= inc.goal,
+    }));
+    res.json({ incidents });
+  });
+
+  app.post('/api/v1/world/incidents/contribute', (req: Request, res: Response) => {
+    const acc = getAuthAccount(req);
+    if (!acc) {
+      res.status(401).json({ error: 'unauthorized' });
+      return;
+    }
+    const incidentId = typeof req.body?.incidentId === 'string' ? req.body.incidentId : '';
+    const solutionId = typeof req.body?.solutionId === 'string' ? req.body.solutionId : '';
+    const target = (store.cityIncidents ?? []).find((i) => i.id === incidentId);
+    if (!target) {
+      res.status(404).json({ error: 'incident_not_found' });
+      return;
+    }
+    const sol = target.solutions.find((s) => s.id === solutionId) ?? target.solutions[0];
+    const pts = Math.max(1, Math.min(4, sol?.pts ?? 2));
+    const wasCompleted = target.progress >= target.goal;
+    target.progress = Math.min(target.goal, target.progress + pts);
+    target.contributors[acc.id] = (target.contributors[acc.id] ?? 0) + pts;
+    acc.seasonXp += pts * 9;
+    persistence.pushWorldFeed({
+      kind: 'club',
+      actorName: acc.displayName,
+      textAr: `ساعد ${acc.displayName} في حل «${target.titleAr}» عبر ${sol.ar}`,
+      textEn: `${acc.displayName} supported "${target.titleEn}" via ${sol.en}`,
+    });
+    if (!wasCompleted && target.progress >= target.goal) {
+      persistence.pushWorldFeed({
+        kind: 'match',
+        actorName: acc.displayName,
+        textAr: `تم إصلاح «${target.titleAr}» بالكامل بتعاون اللاعبين!`,
+        textEn: `City incident "${target.titleEn}" resolved by player cooperation!`,
+      });
+    }
+    persistence.scheduleSave();
+    res.json({
+      ok: true,
+      pointsAdded: pts,
+      incident: {
+        id: target.id,
+        progress: target.progress,
+        goal: target.goal,
+        myContribution: target.contributors[acc.id],
+        completed: target.progress >= target.goal,
+      },
+    });
+  });
+
+  app.get('/api/v1/robots/arena', (_req: Request, res: Response) => {
+    const robots = [...(store.arenaRobots ?? [])]
+      .sort((a, b) => b.rating - a.rating)
+      .slice(0, 40);
+    res.json({ robots });
+  });
+
+  const validBehavior = (v: unknown): RobotBehaviorId =>
+    v === 'scout' || v === 'supporter' || v === 'builder' ? v : 'analyst';
+  const validObs = (v: unknown): ObstaclePolicy =>
+    v === 'reroute' || v === 'collaborate' ? v : 'scan';
+  const validEng = (v: unknown): EnergyPolicy =>
+    v === 'conserve' || v === 'relay' ? v : 'solar-harvest';
+  const validRiv = (v: unknown): RivalPolicy =>
+    v === 'adapt-speed' || v === 'hazard-bait' ? v : 'precision-line';
+
+  app.post('/api/v1/robots/publish', (req: Request, res: Response) => {
+    const acc = getAuthAccount(req);
+    if (!acc) {
+      res.status(401).json({ error: 'unauthorized' });
+      return;
+    }
+    const body = req.body ?? {};
+    const clampStat = (val: unknown, fallback: number) => {
+      const n = Number(val);
+      return Number.isFinite(n) ? Math.max(10, Math.min(80, Math.floor(n))) : fallback;
+    };
+    const existingIdx = (store.arenaRobots ?? []).findIndex((r) => r.id === `bot-${acc.id}`);
+    const prev = existingIdx >= 0 ? store.arenaRobots[existingIdx] : null;
+    const entry: ArenaRobotSnapshot = {
+      id: `bot-${acc.id}`,
+      ownerName: acc.displayName,
+      countryCode: acc.countryCode,
+      robotName: sanitizeDisplayName(body.robotName || 'رافق').slice(0, 16),
+      level: Math.max(1, Math.min(20, Math.floor(Number(body.level) || 1))),
+      int: clampStat(body.int, 22),
+      agi: clampStat(body.agi, 18),
+      coop: clampStat(body.coop, 19),
+      behavior: validBehavior(body.behavior),
+      policy: {
+        obstacle: validObs(body.policy?.obstacle),
+        lowEnergy: validEng(body.policy?.lowEnergy),
+        behindRival: validRiv(body.policy?.behindRival),
+      },
+      rating: prev?.rating ?? 1000,
+      wins: prev?.wins ?? 0,
+      isSeed: false,
+    };
+    if (!Array.isArray(store.arenaRobots)) store.arenaRobots = [];
+    if (existingIdx >= 0) store.arenaRobots[existingIdx] = entry;
+    else store.arenaRobots.push(entry);
+    persistence.pushWorldFeed({
+      kind: 'relic',
+      actorName: acc.displayName,
+      textAr: `نشر ${acc.displayName} روبوته المدرَّب «${entry.robotName}» في الساحة العالمية!`,
+      textEn: `${acc.displayName} published trained robot "${entry.robotName}" to the Global Arena!`,
+    });
+    persistence.scheduleSave();
+    res.json({ ok: true, robot: entry });
+  });
+
+  app.post('/api/v1/robots/challenge', (req: Request, res: Response) => {
+    const acc = getAuthAccount(req);
+    if (!acc) {
+      res.status(401).json({ error: 'unauthorized' });
+      return;
+    }
+    const opponentId = typeof req.body?.opponentId === 'string' ? req.body.opponentId : '';
+    const rival = (store.arenaRobots ?? []).find((r) => r.id === opponentId);
+    if (!rival) {
+      res.status(404).json({ error: 'opponent_not_found' });
+      return;
+    }
+    const clampStat = (val: unknown, fallback: number) => {
+      const n = Number(val);
+      return Number.isFinite(n) ? Math.max(10, Math.min(80, Math.floor(n))) : fallback;
+    };
+    const myInput = req.body?.myBot ?? {};
+    const myEntry = (store.arenaRobots ?? []).find((r) => r.id === `bot-${acc.id}`);
+    const myBot = {
+      int: clampStat(myInput.int, myEntry?.int ?? 22),
+      agi: clampStat(myInput.agi, myEntry?.agi ?? 16),
+      coop: clampStat(myInput.coop, myEntry?.coop ?? 19),
+      behavior: validBehavior(myInput.behavior ?? myEntry?.behavior),
+      policy: {
+        obstacle: validObs(myInput.policy?.obstacle ?? myEntry?.policy?.obstacle),
+        lowEnergy: validEng(myInput.policy?.lowEnergy ?? myEntry?.policy?.lowEnergy),
+        behindRival: validRiv(myInput.policy?.behindRival ?? myEntry?.policy?.behindRival),
+      },
+      rating: myEntry?.rating ?? 1000,
+    };
+    const match = simulateRobotArenaMatch(
+      myBot,
+      rival,
+      Date.now() % 10000 + acc.id.charCodeAt(acc.id.length - 1),
+    );
+    if (myEntry) {
+      myEntry.rating = Math.max(850, myEntry.rating + match.ratingDelta);
+      if (match.won) myEntry.wins += 1;
+    }
+    acc.seasonXp += match.xpWon;
+    persistence.scheduleSave();
+    res.json({
+      ok: true,
+      opponentName: rival.robotName,
+      newRating: Math.max(850, (myEntry?.rating ?? 1000) + (myEntry ? 0 : match.ratingDelta)),
+      result: match,
+    });
+  });
+
+  app.post('/api/v1/profile/sync', (req: Request, res: Response) => {
+    const acc = getAuthAccount(req);
+    if (!acc) {
+      res.status(401).json({ error: 'unauthorized' });
+      return;
+    }
+    const body = req.body ?? {};
+    const prev = acc.profileState;
+    const rawPracticeXp = Number(body.practiceXp);
+    const rawCoins = Number(body.coins);
+    const rawGems = Number(body.gems);
+
+    const prevXp = prev?.practiceXp ?? 0;
+    const prevCoins = prev?.coins ?? 160;
+    const prevGems = prev?.gems ?? 10;
+
+    // Anti-cheat bound: prevent arbitrary client resource fabrication across syncs
+    const boundedXp = Number.isFinite(rawPracticeXp)
+      ? Math.max(0, Math.min(prevXp + 350, Math.floor(rawPracticeXp)))
+      : prevXp;
+    const boundedCoins = Number.isFinite(rawCoins)
+      ? Math.max(0, Math.min(prevCoins + 350, Math.floor(rawCoins)))
+      : prevCoins;
+    const boundedGems = Number.isFinite(rawGems)
+      ? Math.max(0, Math.min(prevGems + 50, Math.floor(rawGems)))
+      : prevGems;
+
+    const appearance =
+      body.appearance && typeof body.appearance === 'object' && !Array.isArray(body.appearance)
+        ? (body.appearance as Record<string, unknown>)
+        : prev?.appearance ?? {};
+    const homeState =
+      body.homeState && typeof body.homeState === 'object' && !Array.isArray(body.homeState)
+        ? (body.homeState as Record<string, unknown>)
+        : prev?.homeState ?? {};
+
+    acc.profileState = {
+      practiceXp: boundedXp,
+      coins: boundedCoins,
+      gems: boundedGems,
+      appearance,
+      homeState,
+      updatedAt: Date.now(),
+    };
+
+    if (typeof body.announcementAr === 'string' && typeof body.announcementEn === 'string') {
+      persistence.pushWorldFeed({
+        kind: 'relic',
+        actorName: acc.displayName,
+        textAr: body.announcementAr.slice(0, 100),
+        textEn: body.announcementEn.slice(0, 100),
+      });
+    }
+
+    persistence.scheduleSave();
+    res.json({ ok: true, account: publicAccountView(acc) });
+  });
+
   app.get('/api/v1/leaderboards', (_req: Request, res: Response) => {
     const entries = Object.values(store.accounts)
       .sort((a, b) => b.rating - a.rating || b.seasonXp - a.seasonXp)
@@ -415,6 +752,12 @@ async function createServer() {
       createdAt: Date.now(),
     };
     acc.clubId = id;
+    persistence.pushWorldFeed({
+      kind: 'club',
+      actorName: acc.displayName,
+      textAr: `${acc.displayName} أسس النادي العلمي [${tag}] ${name}`,
+      textEn: `${acc.displayName} founded science club [${tag}] ${name}`,
+    });
     persistence.scheduleSave();
     res.status(201).json({ ok: true, clubId: id, account: publicAccountView(acc) });
   });
@@ -511,6 +854,14 @@ async function createServer() {
     });
     store.processedSyncKeys.push(idempotencyKey);
     if (store.processedSyncKeys.length > 500) store.processedSyncKeys = store.processedSyncKeys.slice(-500);
+    if (victory) {
+      persistence.pushWorldFeed({
+        kind: 'match',
+        actorName: acc.displayName,
+        textAr: `${acc.displayName} حقق انتصارًا في نمط ${mode} (${duelsWon} مواجهات)`,
+        textEn: `${acc.displayName} claimed victory in ${mode} (${duelsWon} duels)`,
+      });
+    }
     persistence.scheduleSave();
 
     res.json({
@@ -628,9 +979,45 @@ async function createServer() {
         detachFromRoom(true);
         const mode: MatchMode = msg.mode === 'solo' || msg.mode === 'duo' || msg.mode === 'explore' ? msg.mode : 'squad';
         const mapId: MapId = msg.mapId === 'island' ? 'island' : 'metropolis';
-        const room = createRoom(playerId, Boolean(msg.isPublic ?? true), mode, mapId);
+        const isPublic = Boolean(msg.isPublic ?? true);
+        const room = createRoom(playerId, isPublic, mode, mapId);
         currentRoomCode = room.code;
         room.addHumanPlayer(playerId, acc.displayName, String(msg.jacketColor || '#1f6f7e'), ws);
+        if (isPublic) {
+          persistence.pushWorldFeed({
+            kind: 'room',
+            actorName: acc.displayName,
+            textAr: `${acc.displayName} فتح غرفة عامة مباشرة (${room.code}) — ${mode}`,
+            textEn: `${acc.displayName} opened live room (${room.code}) — ${mode}`,
+          });
+          persistence.scheduleSave();
+        }
+        return;
+      }
+
+      if (type === 'room:quick_explore') {
+        detachFromRoom(true);
+        const mapId: MapId = msg.mapId === 'island' ? 'island' : 'metropolis';
+        const jacketColor = String(msg.jacketColor || '#1f6f7e');
+        let targetRoom = Array.from(rooms.values()).find(
+          (r) => r.isPublic && r.mode === 'explore' && r.mapId === mapId && r.participants.size < r.maxPlayers,
+        );
+        if (!targetRoom) {
+          targetRoom = createRoom(playerId, true, 'explore', mapId);
+          currentRoomCode = targetRoom.code;
+          targetRoom.addHumanPlayer(playerId, acc.displayName, jacketColor, ws);
+          targetRoom.startMatch(true);
+          persistence.pushWorldFeed({
+            kind: 'room',
+            actorName: acc.displayName,
+            textAr: `${acc.displayName} بدأ عالم الاستكشاف المشترك (${targetRoom.code})`,
+            textEn: `${acc.displayName} launched Shared Explore World (${targetRoom.code})`,
+          });
+          persistence.scheduleSave();
+        } else {
+          currentRoomCode = targetRoom.code;
+          targetRoom.addHumanPlayer(playerId, acc.displayName, jacketColor, ws);
+        }
         return;
       }
 

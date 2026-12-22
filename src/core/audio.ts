@@ -141,6 +141,25 @@ class RtiqaAudioEngine {
       setTimeout(() => this.playTone(f, f * 1.03, 0.34, 'sine', 0.2), idx * 55);
     });
   }
+
+  public playRelic(): void {
+    const notes = [587, 740, 880, 1175];
+    notes.forEach((f, idx) => {
+      setTimeout(() => this.playTone(f, f * 1.02, 0.26, 'triangle', 0.22), idx * 75);
+    });
+  }
+
+  public playQuestComplete(): void {
+    const notes = [523, 659, 784, 988, 1046];
+    notes.forEach((f, idx) => {
+      setTimeout(() => this.playTone(f, f * 1.01, 0.24, 'sine', 0.22), idx * 70);
+    });
+  }
+
+  public playTrainChime(): void {
+    this.playTone(587, 587, 0.14, 'sine', 0.12);
+    setTimeout(() => this.playTone(440, 440, 0.18, 'sine', 0.1), 150);
+  }
 }
 
 export const soundEngine = new RtiqaAudioEngine();

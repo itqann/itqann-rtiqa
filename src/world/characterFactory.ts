@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BackpackId, ExplorerAppearance } from '../core/catalog';
+import { BackpackId, BuddySkinId, ExplorerAppearance, ParachuteSkinId, ShoeStyleId } from '../core/catalog';
 
 export interface ExplorerRig {
   root: THREE.Group;
@@ -18,6 +18,8 @@ export interface ExplorerRig {
   backpackMount: THREE.Group;
   hatMount: THREE.Group;
   eyeMount: THREE.Group;
+  leftShoeMount: THREE.Group;
+  rightShoeMount: THREE.Group;
   shieldMesh: THREE.Mesh;
   parachuteGroup: THREE.Group;
   revealRing: THREE.Mesh;
@@ -27,6 +29,7 @@ export interface ExplorerRig {
   pantsMat: THREE.MeshStandardMaterial;
   skinMat: THREE.MeshStandardMaterial;
   hairMat: THREE.MeshStandardMaterial;
+  walkPhase: number;
   currentBackpackId: string;
   currentToolId: string;
   currentAppearanceKey: string;
@@ -517,16 +520,22 @@ export function createExplorerRig(
   torsoMesh.receiveShadow = true;
   torsoGroup.add(torsoMesh);
 
-  // Front zipper trim, collar, tactical chest straps, Rtiqa emblem badge
-  addRoundedBox(0.036, 0.52, 0.02, 0.008, 0, 0.26, 0.172, 0x0f172a, torsoGroup, { metalness: 0.6 });
+  // Front zipper trim, tailored jacket lapels, chest pockets & Rtiqa emblem badge
+  addRoundedBox(0.028, 0.5, 0.014, 0.006, 0, 0.26, 0.168, 0x0f172a, torsoGroup, { metalness: 0.6 });
+  for (const sx of [-0.072, 0.072]) {
+    const lapel = addRoundedBox(0.052, 0.14, 0.014, 0.006, sx, 0.44, 0.156, 0xe2e8f0, torsoGroup, { roughness: 0.5 });
+    lapel.rotation.z = sx > 0 ? -0.36 : 0.36;
+    const pocket = addRoundedBox(0.068, 0.052, 0.012, 0.005, sx * 1.25, 0.16, 0.156, 0x1e293b, torsoGroup, { roughness: 0.65 });
+    pocket.rotation.y = sx > 0 ? 0.16 : -0.16;
+  }
   const collar = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.034, 10, 18), makeMat(0xf1f5f9, { roughness: 0.45 }));
   collar.rotation.x = Math.PI / 2;
   collar.position.set(0, 0.55, 0);
   torsoGroup.add(collar);
   // Chest badge (Rtiqa emblem glow)
-  addRoundedBox(0.085, 0.085, 0.025, 0.015, 0.11, 0.37, 0.168, 0x14b8a6, torsoGroup, {
+  addRoundedBox(0.082, 0.082, 0.025, 0.015, 0.11, 0.35, 0.168, 0x14b8a6, torsoGroup, {
     emissive: 0x0d9488,
-    emissiveIntensity: 0.5,
+    emissiveIntensity: 0.45,
   });
   // Utility belt with metallic buckle
   const belt = new THREE.Mesh(new THREE.TorusGeometry(0.195, 0.032, 8, 20), beltMat);
@@ -605,7 +614,7 @@ export function createExplorerRig(
   mouth.rotation.x = Math.PI * 0.92;
   headGroup.add(mouth);
 
-  // Layered realistic sculpted hair cap + bangs
+  // Layered realistic sculpted hair cap + temples/side locks + swept fringe
   const hairCrown = new THREE.Mesh(
     new THREE.SphereGeometry(0.194, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
     hairMat,
@@ -618,6 +627,17 @@ export function createExplorerRig(
   hairBack.scale.set(0.95, 0.92, 0.68);
   hairBack.position.set(0, 0.175, -0.09);
   headGroup.add(hairBack);
+  for (const sx of [-0.145, 0.145]) {
+    const sideLock = new THREE.Mesh(new THREE.SphereGeometry(0.058, 10, 8), hairMat);
+    sideLock.scale.set(0.65, 1.45, 0.85);
+    sideLock.position.set(sx, 0.215, 0.03);
+    headGroup.add(sideLock);
+  }
+  const fringe = new THREE.Mesh(new THREE.SphereGeometry(0.11, 12, 8), hairMat);
+  fringe.scale.set(1.38, 0.42, 0.62);
+  fringe.position.set(0.01, 0.305, 0.12);
+  fringe.rotation.z = -0.12;
+  headGroup.add(fringe);
 
   const hatMount = new THREE.Group();
   hatMount.position.set(0, 0.21, 0.01);
@@ -670,6 +690,15 @@ export function createExplorerRig(
     hand.castShadow = true;
     elbow.add(hand);
 
+    if (side === -1) {
+      const watch = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.052, 0.052, 0.028, 10),
+        makeMat(0x0ea5e9, { metalness: 0.72, roughness: 0.22, emissive: 0x0369a1, emissiveIntensity: 0.4 }),
+      );
+      watch.position.set(0, -0.22, 0);
+      elbow.add(watch);
+    }
+
     torsoGroup.add(shoulder);
     return { shoulder, elbow };
   };
@@ -709,22 +738,49 @@ export function createExplorerRig(
     calf.castShadow = true;
     knee.add(calf);
 
-    // Sculpted hiking/explorer boot
-    const bootUpper = addRoundedBox(0.135, 0.11, 0.25, 0.03, 0, -0.39, 0.045, 0x2c3642, knee, { roughness: 0.55 });
-    bootUpper.castShadow = true;
-    const sole = addRoundedBox(0.142, 0.04, 0.265, 0.012, 0, -0.445, 0.045, 0x111827, knee, { roughness: 0.88 });
-    sole.castShadow = true;
+    // Modular Shoe Mount (supports Campus Sneakers, Alpine Boots, Aero Runners, Desert Trail Boots)
+    const shoeMount = new THREE.Group();
+    knee.add(shoeMount);
+
     // Boot cuff collar
     const bootCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.07, 0.05, 10), bootMat);
     bootCuff.position.set(0, -0.34, 0);
     knee.add(bootCuff);
 
     model.add(hip);
-    return { hip, knee };
+    return { hip, knee, shoeMount };
   };
 
-  const { hip: leftLeg, knee: leftKnee } = buildLeg(-1);
-  const { hip: rightLeg, knee: rightKnee } = buildLeg(1);
+  const applyShoes = (mount: THREE.Group, style: ShoeStyleId, colorHex: string) => {
+    clearGroup(mount);
+    const col = new THREE.Color(colorHex || '#e2e8f0');
+    if (style === 'aero-runners') {
+      addRoundedBox(0.135, 0.09, 0.27, 0.028, 0, -0.39, 0.05, col.getHex(), mount, { roughness: 0.35, metalness: 0.2 });
+      addRoundedBox(0.148, 0.036, 0.285, 0.012, 0, -0.445, 0.05, 0x0ea5e9, mount, {
+        roughness: 0.3,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.35,
+      });
+      addRoundedBox(0.14, 0.03, 0.06, 0.01, 0, -0.38, -0.08, 0xf8fafc, mount, { roughness: 0.4 });
+    } else if (style === 'hiking-boots') {
+      addRoundedBox(0.148, 0.14, 0.26, 0.03, 0, -0.375, 0.045, col.getHex(), mount, { roughness: 0.68 });
+      addRoundedBox(0.156, 0.048, 0.275, 0.014, 0, -0.445, 0.045, 0x1e293b, mount, { roughness: 0.9 });
+    } else if (style === 'desert-boots') {
+      addRoundedBox(0.14, 0.12, 0.255, 0.03, 0, -0.385, 0.045, col.getHex(), mount, { roughness: 0.72 });
+      addRoundedBox(0.148, 0.04, 0.265, 0.012, 0, -0.445, 0.045, 0x78350f, mount, { roughness: 0.85 });
+      addRoundedBox(0.146, 0.028, 0.1, 0.008, 0, -0.34, 0.02, 0xf59e0b, mount, { roughness: 0.4, metalness: 0.4 });
+    } else {
+      addRoundedBox(0.135, 0.105, 0.25, 0.03, 0, -0.39, 0.045, col.getHex(), mount, { roughness: 0.5 });
+      addRoundedBox(0.142, 0.04, 0.265, 0.012, 0, -0.445, 0.045, 0x111827, mount, { roughness: 0.88 });
+    }
+  };
+
+  const { hip: leftLeg, knee: leftKnee, shoeMount: leftShoeMount } = buildLeg(-1);
+  const { hip: rightLeg, knee: rightKnee, shoeMount: rightShoeMount } = buildLeg(1);
+  const initShoeStyle = appearance.shoeStyle ?? 'sneakers';
+  const initShoeColor = appearance.shoeColor ?? '#e2e8f0';
+  applyShoes(leftShoeMount, initShoeStyle, initShoeColor);
+  applyShoes(rightShoeMount, initShoeStyle, initShoeColor);
 
   // Protective Knowledge Shield Dome (harmonic geodesic sphere)
   const shieldMesh = new THREE.Mesh(
@@ -772,17 +828,26 @@ export function createExplorerRig(
   revealRing.renderOrder = 9;
   root.add(revealRing);
 
-  // Sculpted Multi-Cell Parafoil Parachute Canopy
+  // Sculpted Multi-Cell Parafoil Parachute Canopy (with skin palettes)
   const parachuteGroup = new THREE.Group();
   parachuteGroup.position.set(0, 2.25, 0);
-  const cellColors = [appearance.jacketColor, '#f8fafc', appearance.jacketColor, '#f59e0b', appearance.jacketColor, '#f8fafc', appearance.jacketColor];
+  const resolveCanopyColors = (skin: ParachuteSkinId | undefined, jacketColor: string): string[] => {
+    if (skin === 'sunrise-gold') return ['#f59e0b', '#fef3c7', '#d97706', '#0f172a', '#d97706', '#fef3c7', '#f59e0b'];
+    if (skin === 'crimson-wing') return ['#ef4444', '#f8fafc', '#be123c', '#fbbf24', '#be123c', '#f8fafc', '#ef4444'];
+    if (skin === 'emerald-star') return ['#10b981', '#ecfdf5', '#059669', '#f59e0b', '#059669', '#ecfdf5', '#10b981'];
+    return [jacketColor, '#f8fafc', '#14b8a6', '#f59e0b', '#14b8a6', '#f8fafc', jacketColor];
+  };
+  const canopyCells: THREE.Mesh[] = [];
+  const cellColors = resolveCanopyColors(appearance.parachuteSkin, appearance.jacketColor);
   for (let i = 0; i < 7; i++) {
     const t = (i - 3) / 3;
     const archY = 2.05 - t * t * 0.52;
     const cell = addRoundedBox(0.86, 0.28, 1.75, 0.08, t * 2.28, archY, 0, cellColors[i], parachuteGroup, { roughness: 0.58 });
     cell.rotation.z = -t * 0.34;
     cell.castShadow = false;
+    canopyCells.push(cell);
   }
+  parachuteGroup.userData.canopyCells = canopyCells;
   // Stabilizing wingtip fins
   for (const sx of [-1, 1]) {
     const fin = addRoundedBox(0.06, 0.56, 1.55, 0.02, sx * 2.75, 1.48, 0, '#0f172a', parachuteGroup, { roughness: 0.5 });
@@ -827,6 +892,8 @@ export function createExplorerRig(
     backpackMount,
     hatMount,
     eyeMount,
+    leftShoeMount,
+    rightShoeMount,
     shieldMesh,
     parachuteGroup,
     revealRing,
@@ -836,6 +903,7 @@ export function createExplorerRig(
     pantsMat,
     skinMat,
     hairMat,
+    walkPhase: 0,
     currentBackpackId: backpackId,
     currentToolId: initialToolId,
     currentAppearanceKey: JSON.stringify(appearance),
@@ -856,6 +924,48 @@ export function syncExplorerAppearance(
     rig.hairMat.color.set(appearance.hairColor);
     applyHeadwear(rig.hatMount, appearance);
     applyEyewear(rig.eyeMount, appearance);
+
+    // Sync shoes
+    const style = appearance.shoeStyle ?? 'sneakers';
+    const colHex = appearance.shoeColor ?? '#e2e8f0';
+    for (const mount of [rig.leftShoeMount, rig.rightShoeMount]) {
+      clearGroup(mount);
+      if (style === 'aero-runners') {
+        addRoundedBox(0.135, 0.09, 0.27, 0.028, 0, -0.39, 0.05, colHex, mount, { roughness: 0.35, metalness: 0.2 });
+        addRoundedBox(0.148, 0.036, 0.285, 0.012, 0, -0.445, 0.05, 0x0ea5e9, mount, {
+          roughness: 0.3,
+          emissive: 0x0284c7,
+          emissiveIntensity: 0.35,
+        });
+      } else if (style === 'hiking-boots') {
+        addRoundedBox(0.148, 0.14, 0.26, 0.03, 0, -0.375, 0.045, colHex, mount, { roughness: 0.68 });
+        addRoundedBox(0.156, 0.048, 0.275, 0.014, 0, -0.445, 0.045, 0x1e293b, mount, { roughness: 0.9 });
+      } else if (style === 'desert-boots') {
+        addRoundedBox(0.14, 0.12, 0.255, 0.03, 0, -0.385, 0.045, colHex, mount, { roughness: 0.72 });
+        addRoundedBox(0.148, 0.04, 0.265, 0.012, 0, -0.445, 0.045, 0x78350f, mount, { roughness: 0.85 });
+      } else {
+        addRoundedBox(0.135, 0.105, 0.25, 0.03, 0, -0.39, 0.045, colHex, mount, { roughness: 0.5 });
+        addRoundedBox(0.142, 0.04, 0.265, 0.012, 0, -0.445, 0.045, 0x111827, mount, { roughness: 0.88 });
+      }
+    }
+
+    // Sync parachute canopy colors
+    const cells = rig.parachuteGroup.userData.canopyCells as THREE.Mesh[] | undefined;
+    if (cells && cells.length === 7) {
+      const skin = appearance.parachuteSkin ?? 'rtiqa-teal';
+      const palette =
+        skin === 'sunrise-gold'
+          ? ['#f59e0b', '#fef3c7', '#d97706', '#0f172a', '#d97706', '#fef3c7', '#f59e0b']
+          : skin === 'crimson-wing'
+            ? ['#ef4444', '#f8fafc', '#be123c', '#fbbf24', '#be123c', '#f8fafc', '#ef4444']
+            : skin === 'emerald-star'
+              ? ['#10b981', '#ecfdf5', '#059669', '#f59e0b', '#059669', '#ecfdf5', '#10b981']
+              : [appearance.jacketColor, '#f8fafc', '#14b8a6', '#f59e0b', '#14b8a6', '#f8fafc', appearance.jacketColor];
+      cells.forEach((c, idx) => {
+        (c.material as THREE.MeshStandardMaterial).color.set(palette[idx]);
+      });
+    }
+
     rig.currentAppearanceKey = key;
   }
   if (rig.currentBackpackId !== backpackId) {
@@ -885,7 +995,7 @@ export function animateExplorerRig(
     casting: boolean;
   },
 ): void {
-  const blend = Math.min(1, dt * 11);
+  const blend = 1 - Math.exp(-12 * Math.min(0.05, dt));
 
   if (opts.downed) {
     rig.torsoGroup.rotation.x = THREE.MathUtils.lerp(rig.torsoGroup.rotation.x, 0.3, blend);
@@ -924,9 +1034,10 @@ export function animateExplorerRig(
   }
 
   if (opts.speed > 0.2) {
-    const freq = opts.sprinting ? 12.8 : opts.crouching ? 6.5 : 8.8;
+    // Distance-synced stride phase prevents foot skating at any speed
+    rig.walkPhase += Math.max(0.8, opts.speed) * dt * (opts.crouching ? 1.55 : 1.78);
     const stride = opts.sprinting ? 0.68 : opts.crouching ? 0.36 : 0.46;
-    const ph = elapsed * freq;
+    const ph = rig.walkPhase;
     const sinP = Math.sin(ph);
 
     rig.leftLeg.rotation.x = sinP * stride;
@@ -963,6 +1074,16 @@ export function animateExplorerRig(
     rig.torsoGroup.rotation.x = THREE.MathUtils.lerp(rig.torsoGroup.rotation.x, opts.crouching ? 0.28 : 0, blend);
     rig.torsoGroup.rotation.y = THREE.MathUtils.lerp(rig.torsoGroup.rotation.y, 0, blend);
     rig.torsoGroup.rotation.z = THREE.MathUtils.lerp(rig.torsoGroup.rotation.z, 0, blend);
+    rig.headGroup.rotation.y = THREE.MathUtils.lerp(
+      rig.headGroup.rotation.y,
+      Math.sin(elapsed * 0.75) * 0.14,
+      blend * 0.5,
+    );
+    rig.headGroup.rotation.x = THREE.MathUtils.lerp(
+      rig.headGroup.rotation.x,
+      Math.sin(elapsed * 0.52) * 0.04,
+      blend * 0.5,
+    );
     rig.model.position.y = THREE.MathUtils.lerp(
       rig.model.position.y,
       breath * 0.015 - (opts.crouching ? 0.2 : 0),
@@ -971,26 +1092,115 @@ export function animateExplorerRig(
   }
 }
 
-export function createCompanionDrone(): THREE.Group {
+export function createCompanionDrone(skin: BuddySkinId = 'orb-classic'): THREE.Group {
   const g = new THREE.Group();
-  const body = new THREE.Mesh(
-    new THREE.SphereGeometry(0.22, 20, 14),
-    makeMat(0xf8fafc, { roughness: 0.2, metalness: 0.55 }),
-  );
-  body.scale.set(1.06, 0.88, 1.0);
+  const hullColor =
+    skin === 'aero-owl'
+      ? 0xe0f2fe
+      : skin === 'solar-hex'
+        ? 0xfef3c7
+        : skin === 'crystal-core'
+          ? 0xf3e8ff
+          : 0xf8fafc;
+  const eyeColor =
+    skin === 'aero-owl'
+      ? 0x38bdf8
+      : skin === 'solar-hex'
+        ? 0xf59e0b
+        : skin === 'crystal-core'
+          ? 0xa78bfa
+          : 0x2dd4bf;
+
+  const body =
+    skin === 'solar-hex'
+      ? new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.24, 6), makeMat(hullColor, { roughness: 0.24, metalness: 0.45 }))
+      : skin === 'crystal-core'
+        ? new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), makeMat(hullColor, { roughness: 0.16, metalness: 0.35 }))
+        : new THREE.Mesh(new THREE.SphereGeometry(0.22, 20, 14), makeMat(hullColor, { roughness: 0.2, metalness: 0.55 }));
+
+  if (skin === 'orb-classic' || skin === 'aero-owl') body.scale.set(1.06, 0.88, 1.0);
   body.castShadow = true;
   g.add(body);
+
+  if (skin === 'aero-owl') {
+    // Owl-inspired aerodynamic ear-fins & side wings
+    for (const sx of [-1, 1]) {
+      const ear = addRoundedBox(0.06, 0.12, 0.06, 0.015, sx * 0.14, 0.2, 0.02, 0x0284c7, g, { roughness: 0.3 });
+      ear.rotation.z = sx * -0.35;
+      const wing = addRoundedBox(0.18, 0.03, 0.14, 0.01, sx * 0.28, 0, -0.02, 0x38bdf8, g, { roughness: 0.28 });
+      wing.rotation.z = sx * 0.15;
+    }
+  }
+
   addRoundedBox(0.26, 0.11, 0.1, 0.03, 0, 0.02, 0.17, 0x0f172a, g, { roughness: 0.15, metalness: 0.85 });
   for (const sx of [-0.068, 0.068]) {
-    addSphere(0.036, sx, 0.02, 0.22, 0x2dd4bf, g, { emissive: 0x14b8a6, emissiveIntensity: 1.4 });
+    addSphere(0.036, sx, 0.02, 0.22, eyeColor, g, { emissive: eyeColor, emissiveIntensity: 1.4 });
   }
   const ring = new THREE.Mesh(
     new THREE.TorusGeometry(0.32, 0.022, 10, 28),
-    makeMat(0x38bdf8, { metalness: 0.85, roughness: 0.18, emissive: 0x0284c7, emissiveIntensity: 0.5 }),
+    makeMat(eyeColor, { metalness: 0.85, roughness: 0.18, emissive: eyeColor, emissiveIntensity: 0.5 }),
   );
   ring.rotation.x = Math.PI / 2;
   g.add(ring);
   addCyl(0.012, 0.018, 0.16, 8, 0, 0.26, 0, 0x94a3b8, g, { metalness: 0.85 });
   addSphere(0.038, 0, 0.35, 0, 0xf59e0b, g, { emissive: 0xf59e0b, emissiveIntensity: 1.2 });
   return g;
+}
+
+export function createNpcRig(
+  role: 'mentor' | 'scholar' | 'archaeologist' | 'attendant',
+  colorHex: string,
+  shadowTex: THREE.Texture,
+  nameText: string,
+): ExplorerRig {
+  const headwear: ExplorerAppearance['headwear'] =
+    role === 'archaeologist' ? 'beret' : role === 'attendant' ? 'cap' : role === 'mentor' ? 'none' : 'cap';
+  const eyewear: ExplorerAppearance['eyewear'] = role === 'mentor' || role === 'scholar' ? 'glasses' : 'none';
+  const rig = createExplorerRig(
+    {
+      skinColor: '#c98a60',
+      hairColor: role === 'archaeologist' ? '#463222' : '#252a30',
+      jacketColor: colorHex,
+      pantsColor: '#1e293b',
+      headwear,
+      eyewear,
+      shoeStyle: role === 'archaeologist' ? 'desert-boots' : 'sneakers',
+      shoeColor: '#d97706',
+    },
+    role === 'scholar' ? 'scientist-pack' : 'school-bag',
+    shadowTex,
+    { text: nameText, isTeammate: true },
+    role === 'archaeologist' ? 'compass' : 'book',
+  );
+  return rig;
+}
+
+export function createCitizenRig(
+  variant: number,
+  shadowTex: THREE.Texture,
+): ExplorerRig {
+  const skins = ['#f0c8a8', '#dca982', '#c98a60', '#a8704a', '#e4b898'];
+  const hairs = ['#1e2228', '#3c2a1f', '#5a3a24', '#262b33'];
+  const jackets = ['#0284c7', '#0f766e', '#d97706', '#be123c', '#4338ca', '#15803d', '#0369a1', '#b45309'];
+  const pants = ['#1e293b', '#334155', '#3f3f46', '#1e3a5f'];
+  const hats: ExplorerAppearance['headwear'][] = ['none', 'cap', 'none', 'beret'];
+  const eyes: ExplorerAppearance['eyewear'][] = ['none', 'glasses', 'none', 'none'];
+  const rig = createExplorerRig(
+    {
+      skinColor: skins[variant % skins.length],
+      hairColor: hairs[variant % hairs.length],
+      jacketColor: jackets[variant % jackets.length],
+      pantsColor: pants[variant % pants.length],
+      headwear: hats[variant % hats.length],
+      eyewear: eyes[variant % eyes.length],
+      shoeStyle: variant % 2 === 0 ? 'sneakers' : 'aero-runners',
+      shoeColor: variant % 3 === 0 ? '#f8fafc' : '#cbd5e1',
+    },
+    variant % 3 === 0 ? 'school-bag' : variant % 3 === 1 ? 'adventurer-pack' : 'scientist-pack',
+    shadowTex,
+    undefined,
+    variant % 2 === 0 ? 'book' : 'tablet',
+  );
+  rig.model.scale.setScalar(0.92 + (variant % 3) * 0.05);
+  return rig;
 }

@@ -95,6 +95,19 @@ function solveDuelPrompt(duel) {
   if (kind === 'bridge') return prompt.rivalMass * prompt.rivalDist;
   if (kind === 'energy') return Number((prompt.voltage / prompt.resistance).toFixed(1));
   if (kind === 'optics' || kind === 'water') return prompt.targetValue;
+  if (kind === 'chemistry') {
+    const diff = Number(prompt.targetPh) - 7;
+    const baseDrops = diff >= 0 ? Math.round(diff * 2) : 0;
+    const acidDrops = diff < 0 ? Math.round(-diff * 2) : 0;
+    return { baseDrops, acidDrops, catalyst: Number(prompt.targetCatalyst) };
+  }
+  if (kind === 'coding') {
+    // Default explorer path from (0,2) East avoiding (1,1) to (3,1): F -> F -> F -> L -> F
+    return ['F', 'F', 'F', 'L', 'F'];
+  }
+  if (kind === 'linguistics') {
+    return 0;
+  }
   if (kind === 'triangulation') {
     // Search valid integer grid [2..5] x [2..5] matching distA & distB
     for (let tx = 2; tx <= 5; tx++) {
@@ -302,10 +315,37 @@ async function run() {
   assert(health1.antiCheatEventsCount >= 3, `Expected >=3 anti-cheat audit logs (speed, instant duel, rate limit), got ${health1.antiCheatEventsCount}`);
   step('11. Anti-Cheat Audit Log Verification', `events=${health1.antiCheatEventsCount}`);
 
+  // 12. Online profile sync bounds, world live-feed & quick explore live world
+  const profileSyncRes = await fetch(`${BASE_HTTP}/api/v1/profile/sync`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${users[3].token}` },
+    body: JSON.stringify({
+      practiceXp: 999999,
+      coins: 999999,
+      gems: 9999,
+      announcementAr: 'اكتشف أثراً معرفياً في الاختبار',
+      announcementEn: 'Discovered a relic in automated verification',
+    }),
+  });
+  assert(profileSyncRes.status === 200, `Expected 200 on profile sync, got ${profileSyncRes.status}`);
+  const profileSyncJson = await profileSyncRes.json();
+  assert(profileSyncJson.account?.profileState?.practiceXp <= 350, 'Profile sync must clamp absurd XP jumps');
+  assert(profileSyncJson.account?.profileState?.coins <= 510, 'Profile sync must clamp absurd coin jumps');
+
+  clients[4].clearMessages();
+  clients[4].send({ type: 'room:quick_explore', mapId: 'metropolis', jacketColor: '#0284c7' });
+  const exploreStart = await clients[4].waitFor((m) => m.type === 'match:started', 'match:started(quick_explore)');
+  assert(exploreStart.snapshot?.room?.mode === 'explore', 'Quick explore should launch explore mode');
+
+  const feedRes = await fetch(`${BASE_HTTP}/api/v1/world/live-feed`);
+  const feedJson = await feedRes.json();
+  assert(feedJson.serverAuthoritative === true && Array.isArray(feedJson.feed) && feedJson.feed.length >= 1, 'Expected live world feed entries');
+  step('12. Online Profile Sync, Live Feed & Quick Explore', `onlineExplorers=${feedJson.onlineExplorers}, feed=${feedJson.feed.length}`);
+
   // Cleanly close all clients
   await Promise.all(clients.map((c) => c.close()));
 
-  console.log(`\nALL_STRESS_TESTS_PASSED (${report.length}/11)`);
+  console.log(`\nALL_STRESS_TESTS_PASSED (${report.length}/12)`);
 }
 
 run().catch((err) => {

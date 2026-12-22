@@ -5,11 +5,14 @@ import { GlobalHubModal } from './components/GlobalHubModal';
 import { InventoryDrawer } from './components/InventoryDrawer';
 import { LabPulseModal } from './components/LabPulseModal';
 import { MiniMap } from './components/MiniMap';
+import { PlayerHomeModal } from './components/PlayerHomeModal';
+import { ProgressionHubModal } from './components/ProgressionHubModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { ScientificDuelModal } from './components/ScientificDuelModal';
 import { SettingsModal } from './components/SettingsModal';
 import { VirtualJoystick } from './components/VirtualJoystick';
 import { soundEngine } from './core/audio';
+import { DifficultyLevel } from './core/challenges';
 import { AppLang, LANG_META, translateUI } from './core/i18n';
 import {
   MultiplayerRoomInfo,
@@ -21,6 +24,7 @@ import {
   computeLoadoutStats,
   ExplorerAppearance,
   getCatalogItem,
+  HomeThemeId,
   MAP_DEFS,
   MapId,
   WeatherMode,
@@ -34,17 +38,26 @@ import {
   RESONANCE_META,
 } from './core/matchEngine';
 import {
+  awardMysteryDiscovery,
+  awardRelicDiscovery,
+  completeWorldQuest,
   computeLevel,
   GraphicsQuality,
   loadProfile,
   PlayerProfile,
+  purchaseHomeCosmetic,
+  purchaseHomeFurniture,
   saveProfile,
   TimeMode,
+  toggleHomeFurniture,
   unlockBadges,
 } from './core/profileStore';
+import { MYSTERY_ZONES, VEHICLE_SKINS } from './core/progressionSystems';
+import { ROBOT_BEHAVIORS } from './core/advancedAiSystems';
+import { WORLD_NPCS, WORLD_RELICS } from './world/cityLayout';
 import { RtiqaWorldEngine, WorldInput } from './world/RtiqaWorldEngine';
 
-type OverlayPanel = 'none' | 'inventory' | 'studio' | 'settings' | 'map' | 'rankings';
+type OverlayPanel = 'none' | 'inventory' | 'studio' | 'settings' | 'map' | 'rankings' | 'home' | 'progression';
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -63,6 +76,7 @@ export default function App() {
   const panelRef = useRef<OverlayPanel>('none');
   const duelRivalRef = useRef<string | null>(null);
   const recallStationRef = useRef<string | null>(null);
+  const activeNpcRef = useRef<string | null>(null);
   const labOpenRef = useRef(false);
 
   const [profile, setProfile] = useState<PlayerProfile>(() => loadProfile());
@@ -74,6 +88,7 @@ export default function App() {
   const [panel, setPanel] = useState<OverlayPanel>('none');
   const [duelRivalId, setDuelRivalId] = useState<string | null>(null);
   const [recallStationId, setRecallStationId] = useState<string | null>(null);
+  const [activeNpcId, setActiveNpcId] = useState<string | null>(null);
   const [labOpen, setLabOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<MatchSnapshot | null>(null);
   const [inviteCode] = useState(() => `RTQ-${Math.floor(1000 + Math.random() * 8999)}`);
@@ -86,13 +101,16 @@ export default function App() {
   const [matchmakingQueueSize, setMatchmakingQueueSize] = useState(0);
   const [remoteToast, setRemoteToast] = useState<string | null>(null);
   const [syncResult, setSyncResult] = useState<{ verifiedXp?: number; ratingDelta?: number } | null>(null);
+  const [commsOpen, setCommsOpen] = useState(false);
   const browserOnline = useOnlineStatus();
+  const profileSyncTimerRef = useRef<number | null>(null);
 
   labOpenRef.current = labOpen;
 
   panelRef.current = panel;
   duelRivalRef.current = duelRivalId;
   recallStationRef.current = recallStationId;
+  activeNpcRef.current = activeNpcId;
 
   const arabic = lang === 'ar';
   const L = useCallback((ar: string, en: string) => translateUI(lang, ar, en), [lang]);
@@ -106,12 +124,69 @@ export default function App() {
     soundEngine.setMuted(profile.audioMuted);
   }, [profile.audioMuted]);
 
-  const persistProfile = useCallback((updater: (prev: PlayerProfile) => PlayerProfile) => {
+  // Keep 3D Home showcase, Mystery Shrines, Vehicle Paint & MatchEngine relic/quest trackers in sync with PlayerProfile
+  useEffect(() => {
+    matchRef.current?.syncHomeProgress(profile.homeState.discoveredRelics, profile.homeState.completedQuests);
+    worldRef.current?.syncHomeShowcase(profile.homeState, profile.appearance.buddySkin);
+    const activeVeh = VEHICLE_SKINS.find((v) => v.id === profile.activeVehicleSkin);
+    const activeBeh = ROBOT_BEHAVIORS.find((b) => b.id === profile.robotTraining.behavior);
+    worldRef.current?.syncProgressionVisuals(
+      profile.discoveredMysteries,
+      activeVeh?.colorHex,
+      profile.robotState.level,
+      activeBeh?.colorHex,
+    );
+  }, [
+    profile.homeState,
+    profile.appearance.buddySkin,
+    profile.discoveredMysteries,
+    profile.activeVehicleSkin,
+    profile.robotState.level,
+    profile.robotTraining.behavior,
+  ]);
+
+  // Expose semantic game lifecycle state on document.body.dataset.state
+  useEffect(() => {
+    const phase = snapshot?.phase ?? 'lobby';
+    let state: 'title' | 'playing' | 'paused' | 'gameover' = 'title';
+    if (phase === 'ended') {
+      state = 'gameover';
+    } else if (phase === 'lobby') {
+      state = panel !== 'none' ? 'paused' : 'title';
+    } else if (
+      (panel !== 'none' && panel !== 'map') ||
+      duelRivalId !== null ||
+      recallStationId !== null ||
+      activeNpcId !== null ||
+      labOpen
+    ) {
+      state = 'paused';
+    } else {
+      state = 'playing';
+    }
+    document.body.dataset.state = state;
+  }, [snapshot?.phase, panel, duelRivalId, recallStationId, activeNpcId, labOpen]);
+
+  const persistProfile = useCallback((updater: (prev: PlayerProfile) => PlayerProfile, announcement?: { ar: string; en: string }) => {
     setProfile((prev) => {
       const next = updater(prev);
       next.level = computeLevel(next.practiceXp).level;
       next.badges = unlockBadges(next);
       saveProfile(next);
+      if (profileSyncTimerRef.current) window.clearTimeout(profileSyncTimerRef.current);
+      profileSyncTimerRef.current = window.setTimeout(() => {
+        onlineClient
+          .syncProfileState({
+            practiceXp: next.practiceXp,
+            coins: next.coins,
+            gems: next.gems,
+            appearance: next.appearance as unknown as Record<string, unknown>,
+            homeState: next.homeState as unknown as Record<string, unknown>,
+            announcementAr: announcement?.ar,
+            announcementEn: announcement?.en,
+          })
+          .catch(() => {});
+      }, announcement ? 50 : 450);
       return next;
     });
   }, []);
@@ -166,6 +241,10 @@ export default function App() {
       onMatchEnd: handleMatchEnd,
     });
     match.setWeatherMode(profileRef.current.weatherMode);
+    match.syncHomeProgress(
+      profileRef.current.homeState.discoveredRelics,
+      profileRef.current.homeState.completedQuests,
+    );
     matchRef.current = match;
 
     const world = new RtiqaWorldEngine(
@@ -191,6 +270,7 @@ export default function App() {
           (panelRef.current !== 'none' && panelRef.current !== 'map') ||
           duelRivalRef.current !== null ||
           recallStationRef.current !== null ||
+          activeNpcRef.current !== null ||
           labOpenRef.current,
         onSnapshot: (vehId) => {
           const snap = match.getSnapshot(vehId);
@@ -212,6 +292,46 @@ export default function App() {
             setDuelRivalId(id);
           } else if (kind === 'recall') {
             setRecallStationId(id);
+          } else if (kind === 'npc') {
+            setActiveNpcId(id);
+          } else if (kind === 'home') {
+            setPanel('home');
+          } else if (kind === 'relic') {
+            const relic = WORLD_RELICS.find((r) => r.id === id);
+            persistProfile(
+              (prev) => {
+                const res = awardRelicDiscovery(prev, id, 50, 40);
+                if (res.discoveredNew) {
+                  match.syncHomeProgress(
+                    res.profile.homeState.discoveredRelics,
+                    res.profile.homeState.completedQuests,
+                  );
+                  worldRef.current?.syncHomeShowcase(
+                    res.profile.homeState,
+                    res.profile.appearance.buddySkin,
+                  );
+                }
+                return res.profile;
+              },
+              relic
+                ? {
+                    ar: `اكتشف ${relic.nameAr} في عالم رتقاء!`,
+                    en: `Discovered ${relic.nameEn} in Rtiqa World!`,
+                  }
+                : undefined,
+            );
+            soundEngine.playRelic();
+            if (relic) {
+              match.pushEvent(
+                'treasure',
+                `اكتشفت أثرًا معرفيًا: ${relic.nameAr} (+50 خبرة · +40 عملة)!`,
+                `Discovered Knowledge Relic: ${relic.nameEn} (+50 XP · +40 Coins)!`,
+                5.5,
+              );
+              setRemoteToast(`★ ${profileRef.current.arabic ? relic.nameAr : relic.nameEn}`);
+              window.setTimeout(() => setRemoteToast(null), 3500);
+            }
+            refreshSnap();
           }
         },
       },
@@ -219,7 +339,71 @@ export default function App() {
       profileRef.current.timeMode,
     );
     world.setCameraSensitivity(profileRef.current.cameraSensitivity);
+    world.syncHomeShowcase(profileRef.current.homeState, profileRef.current.appearance.buddySkin);
+    const initVeh = VEHICLE_SKINS.find((v) => v.id === profileRef.current.activeVehicleSkin);
+    const initBeh = ROBOT_BEHAVIORS.find((b) => b.id === profileRef.current.robotTraining.behavior);
+    world.syncProgressionVisuals(
+      profileRef.current.discoveredMysteries,
+      initVeh?.colorHex,
+      profileRef.current.robotState.level,
+      initBeh?.colorHex,
+    );
+    world.onDiscoverMystery = (mysteryId: string) => {
+      const mz = MYSTERY_ZONES.find((m) => m.id === mysteryId);
+      let gained: { xpGain: number; coinsGain: number; gemsGain: number } | null = null;
+      persistProfile(
+        (prev) => {
+          const res = awardMysteryDiscovery(prev, mysteryId);
+          if (res.discoveredNew) {
+            gained = { xpGain: res.xpGain, coinsGain: res.coinsGain, gemsGain: res.gemsGain };
+          }
+          return res.profile;
+        },
+        mz
+          ? {
+              ar: `اكتشف المنطقة الغامضة: ${mz.nameAr}!`,
+              en: `Discovered Mystery Zone: ${mz.nameEn}!`,
+            }
+          : undefined,
+      );
+      if (mz) {
+        soundEngine.playQuestComplete();
+        const text = gained
+          ? profileRef.current.arabic
+            ? `◆ سرّ مكتشف: ${mz.nameAr} (+${(gained as { xpGain: number }).xpGain} XP · +${(gained as { gemsGain: number }).gemsGain} جواهر)`
+            : `◆ Secret Found: ${mz.nameEn} (+${(gained as { xpGain: number }).xpGain} XP · +${(gained as { gemsGain: number }).gemsGain} Gems)`
+          : profileRef.current.arabic
+            ? `◆ ${mz.nameAr}`
+            : `◆ ${mz.nameEn}`;
+        setRemoteToast(text);
+        window.setTimeout(() => setRemoteToast(null), 4200);
+        match.pushEvent(
+          'treasure',
+          `اكتشفت المنطقة الغامضة: ${mz.nameAr}!`,
+          `Discovered Mystery Zone: ${mz.nameEn}!`,
+          5.5,
+        );
+      }
+      refreshSnap();
+    };
     worldRef.current = world;
+
+    // Support ?autostart=1 to enter live Explore World immediately
+    try {
+      const qs = new URLSearchParams(window.location.search);
+      if (qs.get('autostart') === '1') {
+        setSelectedMode('explore');
+        match.setupMatch('explore', profileRef.current.appearance, 'playing', 'metropolis');
+        wRebuildSafe();
+      }
+    } catch {
+      // Ignore query parse failures
+    }
+    function wRebuildSafe() {
+      world.rebuildMatchEntities();
+      world.syncHomeShowcase(profileRef.current.homeState, profileRef.current.appearance.buddySkin);
+    }
+
     setSnapshot(match.getSnapshot(null));
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -237,12 +421,18 @@ export default function App() {
 
       if (e.repeat) return;
       if (e.code === 'Escape') {
-        if (duelRivalRef.current || recallStationRef.current) return;
+        if (duelRivalRef.current || recallStationRef.current || activeNpcRef.current) return;
         setPanel('none');
         return;
       }
 
-      if (e.code === 'KeyM' && match.phase !== 'lobby' && !duelRivalRef.current && !recallStationRef.current) {
+      if (match.phase === 'lobby' && panelRef.current === 'none' && (e.code === 'Enter' || e.code === 'Space')) {
+        const btn = document.querySelector('[data-start="true"]') as HTMLButtonElement | null;
+        btn?.click();
+        return;
+      }
+
+      if (e.code === 'KeyM' && match.phase !== 'lobby' && !duelRivalRef.current && !recallStationRef.current && !activeNpcRef.current) {
         setPanel((p) => (p === 'map' ? 'none' : 'map'));
         return;
       }
@@ -256,21 +446,32 @@ export default function App() {
         return;
       }
 
-      if (match.phase === 'playing' && !duelRivalRef.current && !recallStationRef.current && !labOpenRef.current) {
+      if (match.phase === 'playing' && !duelRivalRef.current && !recallStationRef.current && !activeNpcRef.current && !labOpenRef.current) {
         if (panelRef.current === 'none') {
-          if (e.code === 'Digit1') world.fireAbility(1);
-          else if (e.code === 'Digit2') world.fireAbility(2);
-          else if (e.code === 'Digit3') world.fireAbility(3);
-          else if (e.code === 'Digit4') world.fireAbility(4);
-          else if (e.code === 'KeyQ') world.cycleResonance();
+          if (e.code === 'Digit1') {
+            world.fireAbility(1);
+            onlineClient.castServerAbility(1);
+          } else if (e.code === 'Digit2') {
+            world.fireAbility(2);
+            onlineClient.castServerAbility(2);
+          } else if (e.code === 'Digit3') {
+            world.fireAbility(3);
+            onlineClient.castServerAbility(3);
+          } else if (e.code === 'Digit4') {
+            world.fireAbility(4);
+            onlineClient.castServerAbility(4);
+          } else if (e.code === 'KeyQ') world.cycleResonance();
           else if (e.code === 'KeyR') world.triggerEurekaPulse();
           else if (e.code === 'KeyT' && match.labCooldown <= 0) {
             keysRef.current.clear();
             setLabOpen(true);
           } else if (e.code === 'KeyE') world.triggerContextInteract();
           else if (e.code === 'KeyG') world.toggleCarry();
-          else if (e.code === 'KeyF') world.placePingAhead();
-          else if (e.code === 'KeyV') {
+          else if (e.code === 'KeyF') {
+            world.placePingAhead();
+            const pl = match.getPlayer();
+            if (pl) onlineClient.sendPing(pl.x, pl.z);
+          } else if (e.code === 'KeyV') {
             world.toggleVehicle();
             refreshSnap();
           }
@@ -307,7 +508,7 @@ export default function App() {
       world.dispose();
       worldRef.current = null;
     };
-  }, [handleMatchEnd, refreshSnap]);
+  }, [handleMatchEnd, persistProfile, refreshSnap]);
 
   const startMatch = useCallback((mode: MatchMode, mapId: MapId) => {
     soundEngine.unlock();
@@ -317,10 +518,16 @@ export default function App() {
     setSyncResult(null);
     const startPhase = mode === 'explore' ? 'playing' : 'airship';
     m.setupMatch(mode, profileRef.current.appearance, startPhase, mapId);
+    m.syncHomeProgress(
+      profileRef.current.homeState.discoveredRelics,
+      profileRef.current.homeState.completedQuests,
+    );
     w.rebuildMatchEntities();
+    w.syncHomeShowcase(profileRef.current.homeState, profileRef.current.appearance.buddySkin);
     setPanel('none');
     setDuelRivalId(null);
     setRecallStationId(null);
+    setActiveNpcId(null);
     setSnapshot(m.getSnapshot(null));
   }, []);
 
@@ -383,15 +590,33 @@ export default function App() {
         setRemoteToast(`📍 ${fromName}`);
         window.setTimeout(() => setRemoteToast(null), 2600);
       },
+      onRemoteAbilityFx: (fx) => {
+        matchRef.current?.spawnRemoteAbilityFx(fx);
+      },
       onPresetChat: (msg) => {
-        setRemoteToast(`${msg.fromName}: ${lang === 'ar' ? msg.textAr : msg.textEn}`);
+        const text = lang === 'ar' ? msg.textAr : msg.textEn;
+        if (msg.fromId) worldRef.current?.showRemoteSpeechBubble(msg.fromId, text);
+        setRemoteToast(`${msg.fromName}: ${text}`);
         window.setTimeout(() => setRemoteToast(null), 3200);
       },
     });
     onlineClient.ensureSession().then((acc) => {
-      if (acc) setOnlineAccount({ ...acc });
+      if (acc) {
+        setOnlineAccount({ ...acc });
+        const srv = acc.profileState;
+        if (srv && srv.practiceXp > profileRef.current.practiceXp) {
+          persistProfile((prev) => ({
+            ...prev,
+            practiceXp: Math.max(prev.practiceXp, srv.practiceXp),
+            coins: Math.max(prev.coins, srv.coins),
+            gems: Math.max(prev.gems, srv.gems),
+            appearance: { ...prev.appearance, ...(srv.appearance as Partial<ExplorerAppearance>) },
+            homeState: { ...prev.homeState, ...(srv.homeState as Partial<PlayerProfile['homeState']>) },
+          }));
+        }
+      }
     });
-  }, [lang, startMatch]);
+  }, [lang, startMatch, persistProfile]);
 
   const returnToLobby = useCallback(() => {
     const m = matchRef.current;
@@ -486,6 +711,83 @@ export default function App() {
       refreshSnap();
     },
     [refreshSnap],
+  );
+
+  const handleNpcQuestFinish = useCallback(
+    (won: boolean) => {
+      const m = matchRef.current;
+      const npcId = activeNpcRef.current;
+      setActiveNpcId(null);
+      const npc = npcId ? WORLD_NPCS.find((n) => n.id === npcId) : undefined;
+      if (!m || !npc) return;
+      if (won) {
+        persistProfile((prev) => {
+          const res = completeWorldQuest(prev, npc.questId, 60, 45);
+          m.syncHomeProgress(
+            res.profile.homeState.discoveredRelics,
+            res.profile.homeState.completedQuests,
+          );
+          worldRef.current?.syncHomeShowcase(
+            res.profile.homeState,
+            res.profile.appearance.buddySkin,
+          );
+          return res.profile;
+        });
+        soundEngine.playQuestComplete();
+        m.pushEvent(
+          'treasure',
+          `أتممت مهمة ${npc.questTitleAr} (+60 خبرة · +45 عملة)!`,
+          `Completed Quest: ${npc.questTitleEn} (+60 XP · +45 Coins)!`,
+          5.5,
+        );
+      }
+      refreshSnap();
+    },
+    [persistProfile, refreshSnap],
+  );
+
+  const handleVisitHomeInWorld = useCallback(() => {
+    const m = matchRef.current;
+    const w = worldRef.current;
+    if (!m || !w) return;
+    if (m.phase === 'lobby' || m.phase === 'ended') {
+      setSelectedMode('explore');
+      m.setupMatch('explore', profileRef.current.appearance, 'playing', selectedMap);
+      m.syncHomeProgress(
+        profileRef.current.homeState.discoveredRelics,
+        profileRef.current.homeState.completedQuests,
+      );
+      w.rebuildMatchEntities();
+      w.syncHomeShowcase(profileRef.current.homeState, profileRef.current.appearance.buddySkin);
+    }
+    m.teleportPlayerToHome();
+    w.snapCameraBehindPlayer(Math.PI);
+    setPanel('none');
+    refreshSnap();
+  }, [selectedMap, refreshSnap]);
+
+  const handleFastTravel = useCallback(
+    (x: number, z: number, label: string) => {
+      const m = matchRef.current;
+      const w = worldRef.current;
+      if (!m || !w) return;
+      if (m.phase === 'lobby' || m.phase === 'ended') {
+        setSelectedMode('explore');
+        m.setupMatch('explore', profileRef.current.appearance, 'playing', selectedMap);
+        m.syncHomeProgress(
+          profileRef.current.homeState.discoveredRelics,
+          profileRef.current.homeState.completedQuests,
+        );
+        w.rebuildMatchEntities();
+        w.syncHomeShowcase(profileRef.current.homeState, profileRef.current.appearance.buddySkin);
+      }
+      w.teleportPlayerTo(x, z);
+      setPanel('none');
+      setRemoteToast(`⇄ ${label}`);
+      window.setTimeout(() => setRemoteToast(null), 2600);
+      refreshSnap();
+    },
+    [selectedMap, refreshSnap],
   );
 
   const setTouch = (key: 'sprint' | 'jump' | 'crouch', val: boolean) => {
@@ -598,9 +900,8 @@ export default function App() {
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               <div className="flex items-center gap-1.5 rounded-lg border border-slate-600/60 bg-[#0b161c]/88 px-2.5 py-2 text-[11px] font-semibold">
-                <span className={`h-2 w-2 rounded-full ${wsConnected ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-                <span className={wsConnected ? 'text-emerald-200' : 'text-amber-200'}>
-                  {wsConnected ? L('متصل مباشر', 'Live Online') : L('تدريب محلي', 'Offline')}
+                <span className={wsConnected ? 'text-emerald-300' : 'text-amber-200'}>
+                  {wsConnected ? L('متصل مباشر', 'Live Online') : L('يتصل بالخادم...', 'Connecting...')}
                 </span>
               </div>
               <PWAInstallButton label={L('تثبيت التطبيق', 'Install App')} />
@@ -620,10 +921,24 @@ export default function App() {
               </button>
               <button
                 type="button"
+                onClick={() => setPanel('progression')}
+                className="cursor-pointer rounded-lg border border-violet-400/50 bg-[#0b161c]/88 px-3 py-2 text-xs font-bold text-violet-200 hover:bg-slate-800"
+              >
+                {L('المغامرات والمهارات', 'Adventures & Skills')}
+              </button>
+              <button
+                type="button"
                 onClick={() => setPanel('rankings')}
                 className="cursor-pointer rounded-lg border border-amber-400/50 bg-[#0b161c]/88 px-3 py-2 text-xs font-bold text-amber-200 hover:bg-slate-800"
               >
                 {L('المركز العالمي والغرف', 'Global Hub')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPanel('home')}
+                className="cursor-pointer rounded-lg border border-teal-400/50 bg-[#0b161c]/88 px-3 py-2 text-xs font-bold text-teal-200 hover:bg-slate-800"
+              >
+                {L('منزلي وغرفتي', 'My Home')}
               </button>
               <button
                 type="button"
@@ -702,8 +1017,8 @@ export default function App() {
                 </div>
                 <p className="mt-1.5 text-[10px] leading-relaxed text-sky-200/85">
                   {L(
-                    'نسخة الويب الرسمية (Three.js + WebGL + PWA + Capacitor) متصلة بخادم WebSocket حقيقي للغرف والتصنيف. تم الحفاظ على خطة Unity في /unity_migration/.',
-                    'Official WebGL build (Three.js + PWA + Capacitor) backed by a real WebSocket server for rooms & rankings. Unity plan preserved in /unity_migration/.',
+                    'انضم لغرف مباشرة مع أصدقائك أو شارك الرمز للتدريب والمنافسة المعرفية الجماعية.',
+                    'Join live rooms with friends or share your invite code for team knowledge matches.',
                   )}
                 </p>
               </div>
@@ -748,6 +1063,7 @@ export default function App() {
               </div>
               <button
                 type="button"
+                data-start="true"
                 onClick={() => startMatch(selectedMode, selectedMap)}
                 className="mt-3 w-full cursor-pointer rounded-lg bg-teal-500 py-3.5 text-sm font-extrabold text-slate-950 shadow-lg transition hover:bg-teal-400 active:bg-teal-300"
               >
@@ -755,7 +1071,18 @@ export default function App() {
                   ? L('ابدأ الاستكشاف الحر', 'Start Free Explore')
                   : L('انطلق بالمركبة الجوية', 'Board Rtiqa Skyship')}
               </button>
-              {selectedMode !== 'explore' && (
+              {selectedMode === 'explore' ? (
+                <button
+                  type="button"
+                  disabled={!wsConnected}
+                  onClick={() => {
+                    onlineClient.joinQuickExplore(selectedMap, profile.appearance.jacketColor);
+                  }}
+                  className="mt-2 w-full cursor-pointer rounded-lg border border-emerald-400/50 bg-slate-900/75 py-2 text-xs font-extrabold text-emerald-200 transition hover:bg-slate-800 disabled:opacity-40"
+                >
+                  {L('دخول عالم الاستكشاف المشترك (أونلاين)', 'Join Shared Live World (Online)')}
+                </button>
+              ) : (
                 <button
                   type="button"
                   disabled={!wsConnected}
@@ -933,10 +1260,44 @@ export default function App() {
             </div>
 
             <div className="pointer-events-auto flex flex-col items-end gap-2">
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                {activeRoom && (
+                  <div className="rounded border border-emerald-400/50 bg-emerald-950/70 px-2 py-1 text-[10px] font-bold text-emerald-200 font-mono-num">
+                    {activeRoom.code} · {activeRoom.playerCount}/{activeRoom.maxPlayers}
+                  </div>
+                )}
+                {activeRoom && (
+                  <button
+                    type="button"
+                    onClick={() => setCommsOpen((o) => !o)}
+                    className="cursor-pointer rounded border border-sky-400/50 bg-[#0b161c]/90 px-2.5 py-1.5 text-xs font-bold text-sky-200 hover:bg-slate-800"
+                  >
+                    {L('تواصل آمن', 'Comms')}
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => worldRef.current?.placePingAhead()}
+                  onClick={() => setPanel('progression')}
+                  className="cursor-pointer rounded border border-violet-400/50 bg-[#0b161c]/90 px-2.5 py-1.5 text-xs font-bold text-violet-200 hover:bg-slate-800"
+                  title={L('المهارات والمغامرات والروبوت رافق', 'Skills, Stories & Robot Rafeq')}
+                >
+                  {L('المغامرات', 'Quests')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPanel('home')}
+                  className="cursor-pointer rounded border border-teal-400/50 bg-[#0b161c]/90 px-2.5 py-1.5 text-xs font-bold text-teal-200 hover:bg-slate-800"
+                  title={L('منزل المستكشف وغرفة الإنجازات', 'Explorer Home & Trophies')}
+                >
+                  {L('منزلي', 'Home')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    worldRef.current?.placePingAhead();
+                    const pl = matchRef.current?.getPlayer();
+                    if (pl) onlineClient.sendPing(pl.x, pl.z);
+                  }}
                   className="cursor-pointer rounded border border-amber-400/40 bg-[#0b161c]/90 px-2.5 py-1.5 text-xs font-semibold text-amber-200 hover:bg-slate-800"
                   title={L('إشارة فريق (F)', 'Team Ping (F)')}
                 >
@@ -969,7 +1330,7 @@ export default function App() {
           </div>
 
           {/* Crisp Top Compass Bar */}
-          <div className="pointer-events-none absolute top-3 left-1/2 z-10 hidden -translate-x-1/2 flex-col items-center gap-1 sm:flex">
+          <div className="pointer-events-none absolute top-3 left-1/2 z-10 hidden -translate-x-1/2 flex-col items-center gap-1 lg:flex">
             <div className="flex items-center gap-3 rounded-lg border border-teal-300/25 bg-[#0b161c]/88 px-4 py-1 text-[11px] font-mono-num shadow">
               <span className="text-slate-500">·</span>
               <span className="font-extrabold text-teal-300">{compass.label}</span>
@@ -1072,7 +1433,7 @@ export default function App() {
             </div>
 
             {/* Center Real-Time Scientific Ability Hotbar + Focus/Shield Bars */}
-            <div className="pointer-events-auto mx-auto flex flex-col items-center gap-2 rounded-xl border border-teal-300/25 bg-[#0b161c]/92 px-3 py-2 shadow-xl">
+            <div className="pointer-events-auto mx-auto flex flex-col items-center gap-2 rounded-xl border border-teal-300/25 bg-[#0b161c]/92 px-3 py-2 shadow-xl [@media(max-height:520px)]:gap-1 [@media(max-height:520px)]:px-2 [@media(max-height:520px)]:py-1.5">
               {/* Shield & Focus Bars */}
               <div className="w-full min-w-[260px] space-y-1">
                 <div className="flex items-center justify-between text-[10px] font-mono-num">
@@ -1119,7 +1480,10 @@ export default function App() {
                       key={ab.slot}
                       type="button"
                       disabled={!ready}
-                      onClick={() => worldRef.current?.fireAbility(ab.slot)}
+                      onClick={() => {
+                        worldRef.current?.fireAbility(ab.slot);
+                        onlineClient.castServerAbility(ab.slot);
+                      }}
                       className={`relative cursor-pointer rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
                         ready ? ab.color + ' hover:brightness-125' : 'border-slate-700 bg-slate-900 text-slate-500'
                       }`}
@@ -1210,10 +1574,38 @@ export default function App() {
                     }}
                     className="cursor-pointer rounded bg-sky-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-sky-500"
                   >
-                    {snapshot.player.inVehicleId ? L('ترجل (V)', 'Exit (V)') : L('قيادة (V)', 'Drive (V)')}
+                    {snapshot.player.inVehicleId
+                      ? L('ترجل (V)', 'Exit (V)')
+                      : snapshot.nearbyVehicleId === 'sky-train'
+                        ? L('ركوب القطار (V)', 'Board Train (V)')
+                        : L('قيادة (V)', 'Drive (V)')}
                   </button>
                 )}
               </div>
+              {commsOpen && activeRoom && (
+                <div className="flex flex-wrap items-center justify-center gap-1 border-t border-slate-700/60 pt-1.5">
+                  {[
+                    { id: 'hello', ar: 'مرحبًا!', en: 'Hello!' },
+                    { id: 'lets_go', ar: 'للأكاديمية!', en: 'To Academy!' },
+                    { id: 'need_shield', ar: 'أحتاج درعًا', en: 'Need Shield' },
+                    { id: 'help_revive', ar: 'سأنقذك', en: 'Reviving' },
+                    { id: 'airdrop', ar: 'إمداد جوي', en: 'Airdrop' },
+                    { id: 'gg', ar: 'مواجهة رائعة', en: 'Great Duel' },
+                  ].map((pr) => (
+                    <button
+                      key={pr.id}
+                      type="button"
+                      onClick={() => {
+                        onlineClient.sendPresetMessage(pr.id);
+                        setCommsOpen(false);
+                      }}
+                      className="cursor-pointer rounded border border-teal-400/40 bg-slate-900 px-2 py-1 text-[10px] font-bold text-teal-200 hover:bg-teal-600/30"
+                    >
+                      {L(pr.ar, pr.en)}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Right Context Actions (Interact / Carry / Mobile Jump/Crouch) */}
@@ -1247,7 +1639,7 @@ export default function App() {
                 </button>
               )}
               <div
-                className="flex origin-bottom-right gap-1.5 md:hidden"
+                className="hidden origin-bottom-right gap-1.5 max-lg:flex [@media(max-height:540px)]:flex [@media(pointer:coarse)]:flex"
                 style={{ transform: `scale(${profile.touchScale})`, opacity: profile.touchOpacity }}
               >
                 <button
@@ -1393,6 +1785,10 @@ export default function App() {
           onCreateRoom={(isPublic) =>
             onlineClient.createRoom(selectedMode, selectedMap, isPublic, profile.appearance.jacketColor)
           }
+          onQuickExplore={() => {
+            onlineClient.joinQuickExplore(selectedMap, profile.appearance.jacketColor);
+            setPanel('none');
+          }}
           onJoinRoom={(code) => onlineClient.joinRoom(code, profile.appearance.jacketColor)}
           onLeaveRoom={() => onlineClient.leaveRoom()}
           onToggleReady={(ready) => onlineClient.setReady(ready)}
@@ -1412,20 +1808,40 @@ export default function App() {
         </div>
       )}
 
-      {/* Offline Browser Banner */}
+      {/* Network Reconnect Banner */}
       {!browserOnline && (
-        <div className="pointer-events-none fixed bottom-3 left-3 z-50 flex items-center gap-2 rounded-lg bg-amber-500/95 px-3 py-1.5 text-[11px] font-bold text-slate-950 shadow-lg">
-          <span className="h-2 w-2 rounded-full bg-slate-950" />
-          {L('وضع عدم الاتصال — اللعب الفردي يعمل محليًا', 'Offline Mode — Single-player available')}
+        <div className="pointer-events-none fixed bottom-3 left-3 z-50 rounded-lg bg-amber-500/95 px-3 py-1.5 text-[11px] font-bold text-slate-950 shadow-lg">
+          {L('انقطع الاتصال بالشبكة — جاري إعادة المحاولة...', 'Connection lost — attempting reconnect...')}
         </div>
+      )}
+
+      {/* PROGRESSION, BRANCHING STORIES, ROBOT RAFEQ & LIVE EVENTS HUB */}
+      {panel === 'progression' && (
+        <ProgressionHubModal
+          profile={profile}
+          arabic={arabic}
+          L={L}
+          timeOfDay={worldRef.current?.getTimeOfDay() ?? 0.36}
+          wsConnected={wsConnected}
+          onUpdateProfile={persistProfile}
+          onApplyVehicleSkin={(colorHex) => worldRef.current?.applyVehicleSkin(colorHex)}
+          onFastTravel={handleFastTravel}
+          onSyncIncidentResolved={(ids) => worldRef.current?.syncCityIncidentVisuals(ids)}
+          onOpenHome={() => setPanel('home')}
+          onOpenGlobalHub={() => setPanel('rankings')}
+          onClose={() => setPanel('none')}
+        />
       )}
 
       {/* FULL TACTICAL MAP (M) */}
       {snapshot && panel === 'map' && (
         <FullMapModal
           snapshot={snapshot}
+          discoveredRelics={profile.homeState.discoveredRelics}
+          discoveredMysteries={profile.discoveredMysteries}
           arabic={arabic}
           onPlacePin={(x, z) => worldRef.current?.placePingAt(x, z)}
+          onFastTravel={handleFastTravel}
           onClose={() => setPanel('none')}
         />
       )}
@@ -1437,6 +1853,7 @@ export default function App() {
           playerKnowledgePower={playerStats.knowledgePower}
           rivalKnowledgePower={rivalStats.knowledgePower}
           arabic={arabic}
+          difficulty={profile.difficulty}
           onFinish={handleDuelFinish}
           onCancel={() => setDuelRivalId(null)}
         />
@@ -1449,8 +1866,74 @@ export default function App() {
           playerKnowledgePower={playerStats.knowledgePower + 8}
           rivalKnowledgePower={12}
           arabic={arabic}
+          difficulty={profile.difficulty}
           onFinish={handleRecallChallengeFinish}
           onCancel={() => setRecallStationId(null)}
+        />
+      )}
+
+      {/* WORLD NPC SCIENCE QUEST CHALLENGE */}
+      {(() => {
+        const npc = activeNpcId ? WORLD_NPCS.find((n) => n.id === activeNpcId) : undefined;
+        if (!npc || !snapshot || !playerStats) return null;
+        const syntheticNpc: ExplorerState = {
+          ...snapshot.player,
+          id: npc.id,
+          nameAr: npc.nameAr,
+          nameEn: npc.nameEn,
+        };
+        return (
+          <ScientificDuelModal
+            rival={syntheticNpc}
+            playerKnowledgePower={playerStats.knowledgePower}
+            rivalKnowledgePower={10}
+            arabic={arabic}
+            difficulty={profile.difficulty}
+            forcedKind={npc.challengeKind}
+            hideRivalTimer={true}
+            questContext={{
+              titleAr: npc.questTitleAr,
+              titleEn: npc.questTitleEn,
+              subtitleAr: npc.greetingAr,
+              subtitleEn: npc.greetingEn,
+            }}
+            onFinish={handleNpcQuestFinish}
+            onCancel={() => setActiveNpcId(null)}
+          />
+        );
+      })()}
+
+      {/* PLAYER HOME & ACHIEVEMENT ROOM */}
+      {panel === 'home' && (
+        <PlayerHomeModal
+          profile={profile}
+          arabic={arabic}
+          onChangeTheme={(theme: HomeThemeId) => {
+            persistProfile((prev) => ({
+              ...prev,
+              homeState: { ...prev.homeState, theme },
+            }));
+          }}
+          onBuyFurniture={(id) => {
+            persistProfile((prev) => purchaseHomeFurniture(prev, id).profile);
+          }}
+          onToggleFurniture={(id) => {
+            persistProfile((prev) => toggleHomeFurniture(prev, id));
+          }}
+          onSelectCosmetic={(cat, id) => {
+            persistProfile((prev) => {
+              const res = purchaseHomeCosmetic(prev, cat, id);
+              if (res.ok) {
+                matchRef.current?.updatePlayerAppearance(res.profile.appearance);
+              }
+              return res.profile;
+            });
+          }}
+          onSelectShoeColor={(shoeColor) => {
+            handleAppearanceChange({ ...profile.appearance, shoeColor });
+          }}
+          onVisitHomeInWorld={handleVisitHomeInWorld}
+          onClose={() => setPanel('none')}
         />
       )}
 
@@ -1491,6 +1974,7 @@ export default function App() {
       {panel === 'studio' && (
         <CharacterStudioModal
           appearance={profile.appearance}
+          homeState={profile.homeState}
           arabic={arabic}
           onChange={handleAppearanceChange}
           onClose={() => setPanel('none')}
@@ -1513,6 +1997,7 @@ export default function App() {
       {/* SETTINGS, WEATHER, AUDIO & TOUCH CONTROLS */}
       {panel === 'settings' && (
         <SettingsModal
+          difficulty={profile.difficulty}
           graphics={profile.graphics}
           timeMode={profile.timeMode}
           weatherMode={profile.weatherMode}
@@ -1521,6 +2006,7 @@ export default function App() {
           touchOpacity={profile.touchOpacity}
           cameraSensitivity={profile.cameraSensitivity}
           arabic={arabic}
+          onDifficultyChange={(d: DifficultyLevel) => persistProfile((prev) => ({ ...prev, difficulty: d }))}
           onGraphicsChange={handleGraphicsChange}
           onTimeModeChange={handleTimeModeChange}
           onWeatherModeChange={handleWeatherModeChange}

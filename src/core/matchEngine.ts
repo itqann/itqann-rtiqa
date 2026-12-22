@@ -22,6 +22,8 @@ import {
   isInWater,
   RECALL_STATIONS,
   resolveWorldCollisions,
+  WORLD_NPCS,
+  WORLD_RELICS,
 } from '../world/cityLayout';
 import { soundEngine } from './audio';
 
@@ -218,6 +220,9 @@ export type NearbyInteract =
   | { kind: 'rescue'; id: string; labelAr: string; labelEn: string }
   | { kind: 'recall'; id: string; labelAr: string; labelEn: string }
   | { kind: 'share'; id: string; labelAr: string; labelEn: string }
+  | { kind: 'relic'; id: string; labelAr: string; labelEn: string }
+  | { kind: 'npc'; id: string; labelAr: string; labelEn: string }
+  | { kind: 'home'; id: string; labelAr: string; labelEn: string }
   | null;
 
 export interface MatchSnapshot {
@@ -328,6 +333,8 @@ export class MatchEngine {
   private surgeTimer = 0;
   private aiBattleTimer = 6.5;
   private playerDuelCooldown = 0;
+  public discoveredRelicIds = new Set<string>();
+  public completedQuestIds = new Set<string>();
   private onMatchEndCallback?: (summary: MatchSummary) => void;
   private onLootPickedCallback?: (itemId: string) => void;
 
@@ -341,6 +348,29 @@ export class MatchEngine {
     this.onMatchEndCallback = callbacks?.onMatchEnd;
     this.onLootPickedCallback = callbacks?.onLootPicked;
     this.setupMatch('solo', initialAppearance, 'lobby', 'metropolis');
+  }
+
+  public syncHomeProgress(relics: readonly string[], quests: readonly string[]): void {
+    this.discoveredRelicIds = new Set(relics);
+    this.completedQuestIds = new Set(quests);
+  }
+
+  public teleportPlayerToHome(): void {
+    const p = this.getPlayer();
+    if (!p) return;
+    p.inVehicleId = null;
+    p.skydiving = false;
+    p.parachuteOpen = false;
+    p.x = -36;
+    p.y = 0;
+    p.z = 48;
+    p.heading = 0;
+    this.pushEvent(
+      'info',
+      'وصلت إلى باحة منزلك! ادخل لتفقد كؤوسك وأثاثك أو تعديل غرفتك.',
+      'Arrived at your Explorer Home! Step inside or press [E] to customize your room.',
+      4.5,
+    );
   }
 
   public getPlayer(): ExplorerState {
@@ -432,7 +462,7 @@ export class MatchEngine {
       const angle = (i / totalParticipants) * Math.PI * 2 + 0.35;
       const ringRadius = isPlayer ? 24 : 30 + (i % 3) * 14;
       const groundSpawn = isPlayer
-        ? findSafeSpawn(0, 29, WORLD_HALF_SIZE)
+        ? findSafeSpawn(mode === 'explore' ? -10 : 0, mode === 'explore' ? 32 : 29, WORLD_HALF_SIZE)
         : findSafeSpawn(Math.cos(angle) * ringRadius, Math.sin(angle) * ringRadius, WORLD_HALF_SIZE);
 
       const botMeta = ACADEMY_BOTS[(i - 1 + ACADEMY_BOTS.length) % ACADEMY_BOTS.length];
@@ -1085,6 +1115,42 @@ export class MatchEngine {
       RESONANCE_META[element].color,
     );
     playSfx(() => soundEngine.playEureka());
+  }
+
+  public spawnRemoteAbilityFx(fx: {
+    kind: 'beam' | 'shield' | 'optics' | 'drone';
+    x: number;
+    z: number;
+    tx?: number;
+    tz?: number;
+    color: string;
+  }): void {
+    if (fx.kind === 'beam') {
+      this.activeBeams.push({
+        id: nextUid('rbeam'),
+        fromX: fx.x,
+        fromY: 1.4,
+        fromZ: fx.z,
+        toX: fx.tx ?? fx.x,
+        toY: 1.35,
+        toZ: fx.tz ?? fx.z,
+        color: fx.color,
+        ttl: 0.34,
+        maxTtl: 0.34,
+      });
+      return;
+    }
+    this.pulseFx.push({
+      id: nextUid('rfx'),
+      kind: fx.kind,
+      x: fx.x,
+      y: fx.kind === 'shield' ? 1.1 : 0.35,
+      z: fx.z,
+      maxRadius: fx.kind === 'optics' ? 10 : 3.8,
+      color: fx.color,
+      ttl: 0.78,
+      maxTtl: 0.78,
+    });
   }
 
   public triggerEurekaPulse(): boolean {
@@ -1866,7 +1932,50 @@ export class MatchEngine {
       }
     }
 
-    // 5. Share spare tool with nearby teammate
+    // 5. Undiscovered Knowledge Relic nearby
+    for (const relic of WORLD_RELICS) {
+      if (this.discoveredRelicIds.has(relic.id)) continue;
+      if (Math.hypot(relic.x - p.x, relic.z - p.z) <= 4.6 && p.y < 3.5) {
+        return {
+          kind: 'relic',
+          id: relic.id,
+          labelAr: `فحص الأثر المعرفي: ${relic.nameAr} (E)`,
+          labelEn: `Inspect Relic: ${relic.nameEn} (E)`,
+        };
+      }
+    }
+
+    // 6. Interactive World Scholar / Mentor NPC nearby
+    for (const npc of WORLD_NPCS) {
+      const ang = this.elapsedSeconds * 0.45 + npc.homeX;
+      const nx = npc.homeX + Math.cos(ang) * Math.min(1.6, npc.patrolRadius * 0.5);
+      const nz = npc.homeZ + Math.sin(ang) * Math.min(1.6, npc.patrolRadius * 0.5);
+      if (Math.hypot(nx - p.x, nz - p.z) <= 5.2 && p.y < 3.5) {
+        const done = this.completedQuestIds.has(npc.questId);
+        return {
+          kind: 'npc',
+          id: npc.id,
+          labelAr: done
+            ? `التحدث مع ${npc.nameAr} (مهمة مكتملة) (E)`
+            : `تحدي علمي مع ${npc.nameAr} (E)`,
+          labelEn: done
+            ? `Speak with ${npc.nameEn} (Completed) (E)`
+            : `Science Quest: ${npc.nameEn} (E)`,
+        };
+      }
+    }
+
+    // 7. Player's Private Home ("منزل المستكشف") doorway / interior
+    if (Math.hypot(-36 - p.x, 56 - p.z) <= 6.2 && p.y < 3.5) {
+      return {
+        kind: 'home',
+        id: 'player-home',
+        labelAr: 'إدارة منزلك وغرفة الكؤوس (E)',
+        labelEn: 'Customize My Home & Trophies (E)',
+      };
+    }
+
+    // 8. Share spare tool with nearby teammate
     const mate = this.findNearbyTeammate(p, 5.5);
     if (mate && p.tools.length > 1) {
       return {

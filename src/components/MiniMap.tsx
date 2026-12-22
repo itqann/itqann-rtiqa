@@ -3,9 +3,12 @@ import { computeLoadoutStats, DISTRICTS, WORLD_HALF_SIZE } from '../core/catalog
 import { MatchSnapshot } from '../core/matchEngine';
 import {
   BRIDGE_X_CENTERS,
+  getTrainPose,
   RECALL_STATIONS,
   RIVER_HALF_WIDTH,
   RIVER_Z_CENTER,
+  TRAIN_LOOP_HALF_X,
+  TRAIN_LOOP_HALF_Z,
 } from '../world/cityLayout';
 
 interface MiniMapProps {
@@ -31,6 +34,19 @@ export function MiniMap({ snapshot, arabic, onOpenFullMap }: MiniMapProps) {
     ctx.clearRect(0, 0, size, size);
     ctx.fillStyle = snapshot.mapId === 'island' ? '#2c7e8c' : '#1b352e';
     ctx.fillRect(0, 0, size, size);
+
+    // Rail loop & moving train dot
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(
+      toX(-TRAIN_LOOP_HALF_X),
+      toY(-TRAIN_LOOP_HALF_Z),
+      TRAIN_LOOP_HALF_X * 2 * scale,
+      TRAIN_LOOP_HALF_Z * 2 * scale,
+    );
+    const train = getTrainPose(snapshot.elapsedSeconds);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(toX(train.x) - 2, toY(train.z) - 2, 4, 4);
 
     ctx.fillStyle = snapshot.mapId === 'island' ? '#14a6bf' : '#1f6f8e';
     ctx.fillRect(
@@ -59,7 +75,8 @@ export function MiniMap({ snapshot, arabic, onOpenFullMap }: MiniMapProps) {
     ctx.fillStyle = 'rgba(226, 232, 240, 0.32)';
     for (const d of DISTRICTS) {
       ctx.beginPath();
-      ctx.arc(toX(d.x), toY(d.z), 2.5, 0, Math.PI * 2);
+      ctx.arc(toX(d.x), toY(d.z), d.id === 'home' ? 3.2 : 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = d.id === 'home' ? '#fbbf24' : 'rgba(226, 232, 240, 0.32)';
       ctx.fill();
     }
 

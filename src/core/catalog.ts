@@ -494,6 +494,10 @@ export function pickRandomLoot(rarityBias: number): CatalogItem {
 
 export type HeadwearId = 'none' | 'cap' | 'beret' | 'helmet' | 'visor';
 export type EyewearId = 'none' | 'glasses' | 'goggles' | 'tech-visor';
+export type ShoeStyleId = 'sneakers' | 'hiking-boots' | 'aero-runners' | 'desert-boots';
+export type ParachuteSkinId = 'rtiqa-teal' | 'sunrise-gold' | 'crimson-wing' | 'emerald-star';
+export type BuddySkinId = 'orb-classic' | 'aero-owl' | 'solar-hex' | 'crystal-core';
+export type HomeThemeId = 'oasis-study' | 'sky-observatory' | 'heritage-majlis';
 
 export interface ExplorerAppearance {
   skinColor: string;
@@ -502,6 +506,10 @@ export interface ExplorerAppearance {
   pantsColor: string;
   headwear: HeadwearId;
   eyewear: EyewearId;
+  shoeStyle?: ShoeStyleId;
+  shoeColor?: string;
+  parachuteSkin?: ParachuteSkinId;
+  buddySkin?: BuddySkinId;
 }
 
 export const DEFAULT_APPEARANCE: ExplorerAppearance = {
@@ -511,11 +519,175 @@ export const DEFAULT_APPEARANCE: ExplorerAppearance = {
   pantsColor: '#283847',
   headwear: 'cap',
   eyewear: 'none',
+  shoeStyle: 'sneakers',
+  shoeColor: '#e2e8f0',
+  parachuteSkin: 'rtiqa-teal',
+  buddySkin: 'orb-classic',
 };
 
 export const SKIN_PALETTE = ['#f0c8a8', '#d7a078', '#c98a60', '#9f6640', '#6e4228'];
 export const HAIR_PALETTE = ['#1e2228', '#463222', '#7d4f2a', '#243a4c', '#b4874b'];
 export const JACKET_PALETTE = ['#1f6f7e', '#2f7a57', '#355070', '#8d5b2d', '#4f46e5', '#be4a56'];
+export const SHOE_PALETTE = ['#e2e8f0', '#0ea5e9', '#f59e0b', '#10b981', '#1e293b', '#be123c'];
+
+export interface CosmeticOption<T extends string> {
+  readonly id: T;
+  readonly nameAr: string;
+  readonly nameEn: string;
+  readonly colorHex: string;
+  readonly costCoins: number;
+}
+
+export const SHOE_OPTIONS: readonly CosmeticOption<ShoeStyleId>[] = [
+  { id: 'sneakers', nameAr: 'حذاء أكاديمي', nameEn: 'Campus Sneakers', colorHex: '#e2e8f0', costCoins: 0 },
+  { id: 'hiking-boots', nameAr: 'حذاء جبال متين', nameEn: 'Alpine Boots', colorHex: '#b45309', costCoins: 45 },
+  { id: 'aero-runners', nameAr: 'حذاء أفق رياضي', nameEn: 'Aero Runners', colorHex: '#0ea5e9', costCoins: 75 },
+  { id: 'desert-boots', nameAr: 'حذاء الواحة التراثي', nameEn: 'Desert Trail Boots', colorHex: '#d97706', costCoins: 60 },
+];
+
+export const PARACHUTE_SKIN_OPTIONS: readonly CosmeticOption<ParachuteSkinId>[] = [
+  { id: 'rtiqa-teal', nameAr: 'مظلة رتقاء السماوية', nameEn: 'Rtiqa Teal Canopy', colorHex: '#14b8a6', costCoins: 0 },
+  { id: 'sunrise-gold', nameAr: 'مظلة شمس مأرب', nameEn: 'Sabaean Sunrise', colorHex: '#f59e0b', costCoins: 70 },
+  { id: 'crimson-wing', nameAr: 'مظلة جناح الشفق', nameEn: 'Crimson Horizon', colorHex: '#ef4444', costCoins: 90 },
+  { id: 'emerald-star', nameAr: 'مظلة الواحة الخضراء', nameEn: 'Emerald Oasis', colorHex: '#10b981', costCoins: 80 },
+];
+
+export const BUDDY_SKIN_OPTIONS: readonly CosmeticOption<BuddySkinId>[] = [
+  { id: 'orb-classic', nameAr: 'رافق الكلاسيكي', nameEn: 'Classic Orb', colorHex: '#2dd4bf', costCoins: 0 },
+  { id: 'aero-owl', nameAr: 'رافق البومة الحكيمة', nameEn: 'Aero Owl', colorHex: '#38bdf8', costCoins: 85 },
+  { id: 'solar-hex', nameAr: 'رافق السداسي الشمسي', nameEn: 'Solar Hex', colorHex: '#f59e0b', costCoins: 95 },
+  { id: 'crystal-core', nameAr: 'رافق البلورة المعرفية', nameEn: 'Crystal Core', colorHex: '#a78bfa', costCoins: 110 },
+];
+
+export interface HomeFurnitureDef {
+  readonly id: string;
+  readonly nameAr: string;
+  readonly nameEn: string;
+  readonly descAr: string;
+  readonly descEn: string;
+  readonly costCoins: number;
+  readonly colorHex: string;
+}
+
+export const HOME_FURNITURE_CATALOG: readonly HomeFurnitureDef[] = [
+  {
+    id: 'study-desk',
+    nameAr: 'مكتب البحث العلمي',
+    nameEn: 'Scholar Study Desk',
+    descAr: 'طاولة دراسة مضاءة بمجهر ومراجع معرفية.',
+    descEn: 'Lit research desk with books and digital slate.',
+    costCoins: 0,
+    colorHex: '#b45309',
+  },
+  {
+    id: 'bookshelf',
+    nameAr: 'مكتبة المخطوطات والعلوم',
+    nameEn: 'Knowledge Bookshelf',
+    descAr: 'أرفف خشبية مليئة بموسوعات الفيزياء والتاريخ.',
+    descEn: 'Hardwood shelves filled with science & heritage volumes.',
+    costCoins: 60,
+    colorHex: '#78350f',
+  },
+  {
+    id: 'telescope-stand',
+    nameAr: 'مرصد النجوم المنزلي',
+    nameEn: 'Home Star Telescope',
+    descAr: 'تلسكوب فلكي يطل عبر نافذة الغرفة.',
+    descEn: 'Brass sky telescope positioned for stargazing.',
+    costCoins: 90,
+    colorHex: '#f59e0b',
+  },
+  {
+    id: 'trophy-cabinet',
+    nameAr: 'خزانة الكؤوس والأوسمة',
+    nameEn: 'Trophy Showcase',
+    descAr: 'منصة زجاجية تعرض كؤوس البطولات والاكتشافات.',
+    descEn: 'Illuminated display shelf showing your earned trophies.',
+    costCoins: 50,
+    colorHex: '#14b8a6',
+  },
+  {
+    id: 'bot-dock',
+    nameAr: 'منصة شحن «رافق»',
+    nameEn: 'Buddy Docking Pad',
+    descAr: 'قاعدة ذكية لاستراحة الرفيق «رافق» داخل الغرفة.',
+    descEn: 'Diagnostic resting cradle for your Buddy drone.',
+    costCoins: 80,
+    colorHex: '#38bdf8',
+  },
+  {
+    id: 'majlis-rug',
+    nameAr: 'سجادة المجلس التراثية',
+    nameEn: 'Heritage Woven Rug',
+    descAr: 'سجادة يمنية تقليدية دافئة تزيّن أرضية المنزل.',
+    descEn: 'Hand-patterned Yemeni woven centerpiece carpet.',
+    costCoins: 45,
+    colorHex: '#be123c',
+  },
+];
+
+export const HOME_THEMES: readonly CosmeticOption<HomeThemeId>[] = [
+  { id: 'oasis-study', nameAr: 'جناح الواحة الدافئ', nameEn: 'Oasis Study', colorHex: '#d97706', costCoins: 0 },
+  { id: 'sky-observatory', nameAr: 'مرصد الأفق الأزرق', nameEn: 'Sky Observatory', colorHex: '#0284c7', costCoins: 0 },
+  { id: 'heritage-majlis', nameAr: 'المجلس اليمني الأصيل', nameEn: 'Heritage Majlis', colorHex: '#9f1239', costCoins: 0 },
+];
+
+export interface TrophyDef {
+  readonly id: string;
+  readonly nameAr: string;
+  readonly nameEn: string;
+  readonly descAr: string;
+  readonly descEn: string;
+  readonly colorHex: string;
+}
+
+export const TROPHY_CATALOG: readonly TrophyDef[] = [
+  {
+    id: 'trophy-first-duel',
+    nameAr: 'كأس المناظرة الأولى',
+    nameEn: 'First Duel Cup',
+    descAr: 'يُمنح عند الفوز بأول مواجهة علمية.',
+    descEn: 'Awarded for winning your first scientific duel.',
+    colorHex: '#f59e0b',
+  },
+  {
+    id: 'trophy-scholar-crown',
+    nameAr: 'وسام الباحث المتألق',
+    nameEn: 'Rising Scholar Crest',
+    descAr: 'يُمنح عند تحقيق 5 انتصارات علمية أو بلوغ المستوى 3.',
+    descEn: 'Earned at 5 duel victories or Explorer Level 3.',
+    colorHex: '#38bdf8',
+  },
+  {
+    id: 'trophy-champion-cup',
+    nameAr: 'كأس أبطال رتقاء',
+    nameEn: 'Rtiqa Champion Trophy',
+    descAr: 'يُمنح عند تحقيق المركز الأول في منافسة.',
+    descEn: 'Awarded for finishing 1st in an arena competition.',
+    colorHex: '#fbbf24',
+  },
+  {
+    id: 'trophy-relic-hunter',
+    nameAr: 'ختم مستكشف الآثار',
+    nameEn: 'Heritage Relic Seal',
+    descAr: 'يُمنح عند اكتشاف 3 آثار معرفية مخفية في العالم.',
+    descEn: 'Awarded for discovering 3 hidden knowledge relics.',
+    colorHex: '#10b981',
+  },
+  {
+    id: 'trophy-rescuer-star',
+    nameAr: 'نجمة الإنقاذ والتعاون',
+    nameEn: 'Guardian Star',
+    descAr: 'يُمنح لإنقاذ زميل في الميدان أو إتمام مهمة عالمية.',
+    descEn: 'Awarded for rescuing a teammate or completing a quest.',
+    colorHex: '#a78bfa',
+  },
+];
+
+export const FAIRNESS_RULE_SUMMARY = {
+  ar: 'مقتنيات منزلك الدائمة (الكؤوس، الأثاث، الأحذية، المظلات، مظهر رافق) تبقى محفوظة لك للأبد ولا تمنح أي أفضلية غير عادلة؛ أثناء المنافسات تُغنم الأدوات الميدانية المؤقتة فقط.',
+  en: 'Permanent Home items (trophies, furniture, shoes, canopies, Buddy skins) stay yours forever with zero pay-to-win stats; only temporary in-match scavenged gear drops on defeat.',
+};
 
 export interface DistrictDef {
   id: string;
@@ -533,6 +705,10 @@ export const DISTRICTS: readonly DistrictDef[] = [
   { id: 'energy', nameAr: 'ساحة الطاقة', nameEn: 'Energy Plaza', x: 42, z: 32, radius: 18 },
   { id: 'park', nameAr: 'الحديقة البيئية', nameEn: 'Eco Park', x: -36, z: 34, radius: 20 },
   { id: 'observatory', nameAr: 'المرصد الجبلي', nameEn: 'Observatory', x: 0, z: -56, radius: 15 },
+  { id: 'home', nameAr: 'منزل المستكشف', nameEn: 'Explorer Home', x: -36, z: 54, radius: 14 },
+  { id: 'heritage', nameAr: 'أطلال سبأ الأثرية', nameEn: 'Sabaean Heritage Oasis', x: 60, z: 60, radius: 17 },
+  { id: 'skyport', nameAr: 'ميناء السماء الجوي', nameEn: 'Rtiqa Sky-Port', x: 62, z: -58, radius: 16 },
+  { id: 'harbor', nameAr: 'ميناء النهر والبحر', nameEn: 'River Harbor Port', x: -64, z: 14, radius: 15 },
 ];
 
 export const ACADEMY_BOTS: readonly { nameAr: string; nameEn: string; cityEn: string }[] = [
@@ -553,7 +729,7 @@ export const ACADEMY_BOTS: readonly { nameAr: string; nameEn: string; cityEn: st
   { nameAr: 'فارس — مسقط', nameEn: 'Faris · Muscat', cityEn: 'Muscat' },
 ];
 
-export const WORLD_HALF_SIZE = 76; // 152m x 152m playable city
+export const WORLD_HALF_SIZE = 84; // 168m x 168m living world with Sky-Port, Harbor, Home & Heritage Oasis
 
 export interface ConsumableDef {
   readonly id: 'shield-cell' | 'focus-pack';

@@ -1,11 +1,42 @@
 import { MapId } from './catalog';
+import { ChallengeKind } from './challenges';
 import { MatchMode, ResonanceElement } from './matchEngine';
+import type { ArenaMatchResult, ArenaRobotSnapshot, RobotBehaviorId, RobotPolicy } from './advancedAiSystems';
 
 export interface RankTier {
   id: string;
   ar: string;
   en: string;
   color: string;
+}
+
+export interface SyncedProfileState {
+  practiceXp: number;
+  coins: number;
+  gems: number;
+  appearance: Record<string, unknown>;
+  homeState: Record<string, unknown>;
+  updatedAt: number;
+}
+
+export interface WorldFeedItem {
+  id: string;
+  kind: 'match' | 'relic' | 'room' | 'club';
+  actorName: string;
+  textAr: string;
+  textEn: string;
+  at: number;
+}
+
+export interface LiveWorldStatus {
+  serverAuthoritative: boolean;
+  activeRooms: number;
+  queuedPlayers: number;
+  onlineExplorers: number;
+  totalExplorers: number;
+  openRooms: MultiplayerRoomInfo[];
+  feed: WorldFeedItem[];
+  presets: Record<string, PresetMessage>;
 }
 
 export interface OnlineAccount {
@@ -25,6 +56,7 @@ export interface OnlineAccount {
   friends: string[];
   registeredTournaments: string[];
   completedDailyIds: string[];
+  profileState?: SyncedProfileState | null;
 }
 
 export interface RemotePlayerState {
@@ -119,7 +151,7 @@ const TOKEN_KEY = 'rtiqa-world.session-token.v1';
 export interface ServerDuelPrompt {
   id: string;
   defenderId: string;
-  kind: 'bridge' | 'optics' | 'water' | 'energy' | 'triangulation';
+  kind: ChallengeKind;
   prompt: Record<string, unknown>;
 }
 
@@ -137,6 +169,16 @@ export interface MatchRecordEntry {
   createdAt: number;
 }
 
+export interface RemoteAbilityFxEvent {
+  kind: 'beam' | 'shield' | 'optics' | 'drone';
+  fromId: string;
+  x: number;
+  z: number;
+  tx?: number;
+  tz?: number;
+  color: string;
+}
+
 export interface OnlineCallbacks {
   onStatus?: (connected: boolean) => void;
   onRoom?: (room: MultiplayerRoomInfo | null) => void;
@@ -148,7 +190,8 @@ export interface OnlineCallbacks {
   onServerDuel?: (duel: ServerDuelPrompt) => void;
   onAntiCheatCorrection?: (x: number, y: number, z: number) => void;
   onRemotePing?: (fromName: string, x: number, z: number) => void;
-  onPresetChat?: (msg: { fromName: string; textAr: string; textEn: string }) => void;
+  onRemoteAbilityFx?: (fx: RemoteAbilityFxEvent) => void;
+  onPresetChat?: (msg: { fromId: string; fromName: string; textAr: string; textEn: string }) => void;
   onError?: (err: string) => void;
 }
 
@@ -307,8 +350,33 @@ class RtiqaOnlineClient {
             }
           } else if (type === 'player:ping') {
             this.callbacks.onRemotePing?.(String(msg.displayName || 'Teammate'), Number(msg.x) || 0, Number(msg.z) || 0);
+          } else if (type === 'fx:pulse') {
+            const byId = String(msg.byId || '');
+            if (byId && byId !== this.account?.id) {
+              this.callbacks.onRemoteAbilityFx?.({
+                kind: msg.kind === 'optics' ? 'optics' : msg.kind === 'drone' ? 'drone' : 'shield',
+                fromId: byId,
+                x: Number(msg.x) || 0,
+                z: Number(msg.z) || 0,
+                color: String(msg.color || '#38bdf8'),
+              });
+            }
+          } else if (type === 'fx:beam') {
+            const fromId = String(msg.fromId || '');
+            if (fromId && fromId !== this.account?.id) {
+              this.callbacks.onRemoteAbilityFx?.({
+                kind: 'beam',
+                fromId,
+                x: Number(msg.x) || 0,
+                z: Number(msg.z) || 0,
+                tx: Number(msg.tx) || 0,
+                tz: Number(msg.tz) || 0,
+                color: String(msg.color || '#38bdf8'),
+              });
+            }
           } else if (type === 'chat:preset') {
             this.callbacks.onPresetChat?.({
+              fromId: String(msg.fromId || ''),
               fromName: String(msg.displayName || 'Explorer'),
               textAr: String(msg.textAr || ''),
               textEn: String(msg.textEn || ''),
@@ -348,6 +416,10 @@ class RtiqaOnlineClient {
 
   public createRoom(mode: MatchMode, mapId: MapId, isPublic: boolean, jacketColor: string): void {
     this.ws?.send(JSON.stringify({ type: 'room:create', mode, mapId, isPublic, jacketColor }));
+  }
+
+  public joinQuickExplore(mapId: MapId, jacketColor: string): void {
+    this.ws?.send(JSON.stringify({ type: 'room:quick_explore', mapId, jacketColor }));
   }
 
   public joinRoom(code: string, jacketColor: string): void {
@@ -555,6 +627,191 @@ class RtiqaOnlineClient {
       return { ok: true, verifiedXp: data.verifiedXp, ratingDelta: data.ratingDelta };
     } catch {
       return { ok: false };
+    }
+  }
+
+  public async fetchLiveWorldStatus(): Promise<LiveWorldStatus | null> {
+    try {
+      const res = await fetch('/api/v1/world/live-feed');
+      return res.ok ? ((await res.json()) as LiveWorldStatus) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  public async syncProfileState(payload: {
+    practiceXp: number;
+    coins: number;
+    gems: number;
+    appearance: Record<string, unknown>;
+    homeState: Record<string, unknown>;
+    announcementAr?: string;
+    announcementEn?: string;
+  }): Promise<OnlineAccount | null> {
+    if (!this.token) return null;
+    try {
+      const res = await fetch('/api/v1/profile/sync', {
+        method: 'POST',
+        headers: this.getHeaders(),
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { account: OnlineAccount };
+      this.account = data.account;
+      return this.account;
+    } catch {
+      return null;
+    }
+  }
+
+  public async fetchGlobalEvents(): Promise<
+    {
+      id: string;
+      titleAr: string;
+      titleEn: string;
+      descAr: string;
+      descEn: string;
+      goal: number;
+      progress: number;
+      rewardCoins: number;
+      rewardXp: number;
+      myContribution: number;
+      contributorCount: number;
+      completed: boolean;
+    }[]
+  > {
+    try {
+      const res = await fetch('/api/v1/world/global-events', { headers: this.getHeaders() });
+      if (!res.ok) return [];
+      const data = (await res.json()) as {
+        events?: {
+          id: string;
+          titleAr: string;
+          titleEn: string;
+          descAr: string;
+          descEn: string;
+          goal: number;
+          progress: number;
+          rewardCoins: number;
+          rewardXp: number;
+          myContribution: number;
+          contributorCount: number;
+          completed: boolean;
+        }[];
+      };
+      return Array.isArray(data.events) ? data.events : [];
+    } catch {
+      return [];
+    }
+  }
+
+  public async contributeGlobalEvent(eventId: string, points: number): Promise<boolean> {
+    if (!this.token) return false;
+    try {
+      const res = await fetch('/api/v1/world/global-events/contribute', {
+        method: 'POST',
+        headers: this.getHeaders(),
+        body: JSON.stringify({ eventId, points }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  public async fetchCityIncidents(): Promise<
+    {
+      id: string;
+      titleAr: string;
+      titleEn: string;
+      descAr: string;
+      descEn: string;
+      districtAr: string;
+      districtEn: string;
+      x: number;
+      z: number;
+      colorHex: string;
+      goal: number;
+      progress: number;
+      solutions: { id: string; ar: string; en: string; pts: number }[];
+      myContribution: number;
+      completed: boolean;
+    }[]
+  > {
+    try {
+      const res = await fetch('/api/v1/world/incidents', { headers: this.getHeaders() });
+      if (!res.ok) return [];
+      const data = (await res.json()) as { incidents?: never[] };
+      return Array.isArray(data.incidents) ? data.incidents : [];
+    } catch {
+      return [];
+    }
+  }
+
+  public async contributeCityIncident(incidentId: string, solutionId: string): Promise<boolean> {
+    if (!this.token) return false;
+    try {
+      const res = await fetch('/api/v1/world/incidents/contribute', {
+        method: 'POST',
+        headers: this.getHeaders(),
+        body: JSON.stringify({ incidentId, solutionId }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  public async fetchArenaRobots(): Promise<ArenaRobotSnapshot[]> {
+    try {
+      const res = await fetch('/api/v1/robots/arena');
+      if (!res.ok) return [];
+      const data = (await res.json()) as { robots?: ArenaRobotSnapshot[] };
+      return Array.isArray(data.robots) ? data.robots : [];
+    } catch {
+      return [];
+    }
+  }
+
+  public async publishRobotToArena(payload: {
+    robotName: string;
+    level: number;
+    int: number;
+    agi: number;
+    coop: number;
+    behavior: RobotBehaviorId;
+    policy: RobotPolicy;
+  }): Promise<ArenaRobotSnapshot | null> {
+    if (!this.token) return null;
+    try {
+      const res = await fetch('/api/v1/robots/publish', {
+        method: 'POST',
+        headers: this.getHeaders(),
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { robot?: ArenaRobotSnapshot };
+      return data.robot ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  public async challengeArenaRobot(
+    opponentId: string,
+    myBot: { int: number; agi: number; coop: number; behavior: RobotBehaviorId; policy: RobotPolicy },
+  ): Promise<{ opponentName: string; newRating: number; result: ArenaMatchResult } | null> {
+    if (!this.token) return null;
+    try {
+      const res = await fetch('/api/v1/robots/challenge', {
+        method: 'POST',
+        headers: this.getHeaders(),
+        body: JSON.stringify({ opponentId, myBot }),
+      });
+      if (!res.ok) return null;
+      return (await res.json()) as { opponentName: string; newRating: number; result: ArenaMatchResult };
+    } catch {
+      return null;
     }
   }
 

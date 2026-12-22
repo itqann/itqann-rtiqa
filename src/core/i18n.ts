@@ -26,6 +26,11 @@ const EXTRA_DICT: Record<string, { fr: string; es: string }> = {
   'Jump Now (Space)': { fr: 'Sauter (Espace)', es: 'Saltar (Espacio)' },
   'Open Parachute (Space)': { fr: 'Ouvrir le parachute (Espace)', es: 'Abrir paracaídas (Espacio)' },
   'Install App': { fr: 'Installer l’app', es: 'Instalar app' },
+  'My Home': { fr: 'Ma Maison', es: 'Mi Hogar' },
+  'Explorer Home': { fr: 'Maison de l’Explorateur', es: 'Hogar del Explorador' },
+  'Chemistry Lab': { fr: 'Labo de Chimie', es: 'Lab. de Química' },
+  'Rover Coding': { fr: 'Programmation Rover', es: 'Programación Rover' },
+  'Heritage Cipher': { fr: 'Chiffrement Patrimoine', es: 'Cifrado Patrimonio' },
 };
 
 export function translateUI(lang: AppLang, ar: string, en: string): string {

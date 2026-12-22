@@ -1,3 +1,5 @@
+import { ChallengeKind } from '../core/challenges';
+
 export interface BuildingCollider {
   id: string;
   x: number;
@@ -5,7 +7,7 @@ export interface BuildingCollider {
   halfW: number;
   halfD: number;
   height: number;
-  kind: 'academy' | 'library' | 'lab' | 'tower' | 'house' | 'energy' | 'observatory';
+  kind: 'academy' | 'library' | 'lab' | 'tower' | 'house' | 'energy' | 'observatory' | 'home' | 'heritage' | 'skyport' | 'harbor';
   color: number;
   accent: number;
   enterable?: boolean;
@@ -20,6 +22,34 @@ export interface RecallStationDef {
   nameEn: string;
 }
 
+export interface WorldNpcDef {
+  id: string;
+  nameAr: string;
+  nameEn: string;
+  role: 'mentor' | 'scholar' | 'archaeologist' | 'attendant';
+  homeX: number;
+  homeZ: number;
+  patrolRadius: number;
+  challengeKind: ChallengeKind;
+  questId: string;
+  questTitleAr: string;
+  questTitleEn: string;
+  greetingAr: string;
+  greetingEn: string;
+  colorHex: string;
+}
+
+export interface WorldRelicDef {
+  id: string;
+  nameAr: string;
+  nameEn: string;
+  clueAr: string;
+  clueEn: string;
+  x: number;
+  z: number;
+  colorHex: string;
+}
+
 export interface WallSegment {
   minX: number;
   maxX: number;
@@ -32,11 +62,187 @@ export const RIVER_Z_CENTER = 14;
 export const RIVER_HALF_WIDTH = 5.2;
 export const BRIDGE_X_CENTERS = [0, -34, 34] as const;
 export const BRIDGE_HALF_WIDTH = 4.5;
+export const TRAIN_LOOP_HALF_X = 72;
+export const TRAIN_LOOP_HALF_Z = 72;
+
+export function getTrainPose(elapsedSeconds: number): { x: number; z: number; heading: number } {
+  const perimeter = (TRAIN_LOOP_HALF_X * 2 + TRAIN_LOOP_HALF_Z * 2) * 2;
+  const speed = 13.5; // smooth scenic electric metro speed
+  let d = ((elapsedSeconds * speed) % perimeter + perimeter) % perimeter;
+  const sideX = TRAIN_LOOP_HALF_X * 2;
+  const sideZ = TRAIN_LOOP_HALF_Z * 2;
+
+  if (d < sideX) {
+    return { x: -TRAIN_LOOP_HALF_X + d, z: -TRAIN_LOOP_HALF_Z, heading: Math.PI / 2 };
+  }
+  d -= sideX;
+  if (d < sideZ) {
+    return { x: TRAIN_LOOP_HALF_X, z: -TRAIN_LOOP_HALF_Z + d, heading: 0 };
+  }
+  d -= sideZ;
+  if (d < sideX) {
+    return { x: TRAIN_LOOP_HALF_X - d, z: TRAIN_LOOP_HALF_Z, heading: -Math.PI / 2 };
+  }
+  d -= sideX;
+  return { x: -TRAIN_LOOP_HALF_X, z: TRAIN_LOOP_HALF_Z - d, heading: Math.PI };
+}
 
 export const RECALL_STATIONS: readonly RecallStationDef[] = [
   { id: 'recall-academy', x: -16, z: 4, nameAr: 'محطة استدعاء الأكاديمية', nameEn: 'Academy Recall' },
   { id: 'recall-park', x: -34, z: 34, nameAr: 'محطة استدعاء الحديقة', nameEn: 'Eco-Park Recall' },
   { id: 'recall-labs', x: 34, z: -12, nameAr: 'محطة استدعاء المختبرات', nameEn: 'Labs Recall' },
+];
+
+export const WORLD_NPCS: readonly WorldNpcDef[] = [
+  {
+    id: 'npc-mentor-sanaa',
+    nameAr: 'د. سلمى — مرشدة الأكاديمية',
+    nameEn: 'Dr. Salma · Academy Mentor',
+    role: 'mentor',
+    homeX: 6,
+    homeZ: 6,
+    patrolRadius: 3.5,
+    challengeKind: 'chemistry',
+    questId: 'quest-chemistry-catalyst',
+    questTitleAr: 'توازن المختبر الكيميائي',
+    questTitleEn: 'Lab Reaction Calibration',
+    greetingAr: 'مرحبًا أيها المستكشف! ساعدني في موازنة المحفز الكيميائي للأكاديمية.',
+    greetingEn: 'Welcome Explorer! Help me stabilize the Academy chemistry catalyst.',
+    colorHex: '#0d9488',
+  },
+  {
+    id: 'npc-engineer-labs',
+    nameAr: 'م. طارق — مهندس الروبوتات',
+    nameEn: 'Eng. Tariq · Robotics Lead',
+    role: 'scholar',
+    homeX: 30,
+    homeZ: -32,
+    patrolRadius: 4.0,
+    challengeKind: 'coding',
+    questId: 'quest-rover-routing',
+    questTitleAr: 'توجيه مركبة الاستكشاف الآلية',
+    questTitleEn: 'Autonomous Rover Routing',
+    greetingAr: 'المسبار ينتظر أوامر الحركة الآمنة لعبور حقل التجارب!',
+    greetingEn: 'Our lab rover needs a clean command route across the test grid!',
+    colorHex: '#0284c7',
+  },
+  {
+    id: 'npc-arch-marib',
+    nameAr: 'أ. همدان — باحث آثار سبأ',
+    nameEn: 'Prof. Hamdan · Sabaean Historian',
+    role: 'archaeologist',
+    homeX: 52,
+    homeZ: 58,
+    patrolRadius: 3.8,
+    challengeKind: 'linguistics',
+    questId: 'quest-sabaean-cipher',
+    questTitleAr: 'فك شيفرة الجذور والحضارة',
+    questTitleEn: 'Sabaean Heritage Cipher',
+    greetingAr: 'هذه الأعمدة الحجرية تحكي تاريخ المعرفة من اليمن إلى العالم.',
+    greetingEn: 'These stone pillars chronicle science from Yemen to the world.',
+    colorHex: '#d97706',
+  },
+  {
+    id: 'npc-captain-harbor',
+    nameAr: 'الربان ياسين — ميناء النهر',
+    nameEn: 'Capt. Yassin · Harbor Master',
+    role: 'attendant',
+    homeX: -62,
+    homeZ: 20,
+    patrolRadius: 3.2,
+    challengeKind: 'water',
+    questId: 'quest-harbor-purifier',
+    questTitleAr: 'موازنة محطة تحلية الميناء',
+    questTitleEn: 'Harbor Water Purification',
+    greetingAr: 'مياه الميناء تغذي الحديقة البيئية، لنتحقق من منسوبها ونقائها.',
+    greetingEn: 'The harbor purifiers supply Eco Park—let us verify flow and purity.',
+    colorHex: '#0ea5e9',
+  },
+  {
+    id: 'npc-pilot-skyport',
+    nameAr: 'القائدة ريم — ميناء السماء',
+    nameEn: 'Capt. Reem · Sky-Port Control',
+    role: 'attendant',
+    homeX: 55,
+    homeZ: -52,
+    patrolRadius: 3.6,
+    challengeKind: 'triangulation',
+    questId: 'quest-skyport-nav',
+    questTitleAr: 'معايرة إحداثيات الملاحة الجوية',
+    questTitleEn: 'Skyship Navigation Triangulation',
+    greetingAr: 'نحتاج تحديد موقع الإرسال الدقيق قبل إقلاع المنطاد القادم.',
+    greetingEn: 'Help triangulate the beacon signal before the next Skyship departure.',
+    colorHex: '#6366f1',
+  },
+  {
+    id: 'npc-neighbor-home',
+    nameAr: 'الجار كريم — حي المستكشفين',
+    nameEn: 'Karim · Neighborhood Host',
+    role: 'scholar',
+    homeX: -28,
+    homeZ: 48,
+    patrolRadius: 2.8,
+    challengeKind: 'energy',
+    questId: 'quest-home-solar',
+    questTitleAr: 'ضبط شبكة الطاقة الحيوية للحي',
+    questTitleEn: 'Neighborhood Solar Grid Balance',
+    greetingAr: 'منزلك في نهاية الساحة مفتوح دائمًا! لنظبط تيار الطاقة الشمسية معًا.',
+    greetingEn: 'Your home is right across the plaza! Let us balance our solar feeder.',
+    colorHex: '#10b981',
+  },
+];
+
+export const WORLD_RELICS: readonly WorldRelicDef[] = [
+  {
+    id: 'relic-sabaean-sundial',
+    nameAr: 'مزولة مأرب الشمسية',
+    nameEn: 'Ma’rib Solar Dial Relic',
+    clueAr: 'ساحة أطلال سبأ الأثرية',
+    clueEn: 'Sabaean Heritage Courtyard',
+    x: 62,
+    z: 60,
+    colorHex: '#f59e0b',
+  },
+  {
+    id: 'relic-observatory-astrolabe',
+    nameAr: 'أسطرلاب المرصد الفلكي',
+    nameEn: 'Observatory Celestial Astrolabe',
+    clueAr: 'أمام المرصد الجبلي شمالًا',
+    clueEn: 'Northern Mountain Observatory',
+    x: 0,
+    z: -66,
+    colorHex: '#a78bfa',
+  },
+  {
+    id: 'relic-harbor-sextant',
+    nameAr: 'سدس الملاح التراثي',
+    nameEn: 'Harbor Mariner Sextant',
+    clueAr: 'رصيف ميناء النهر الغربي',
+    clueEn: 'West River Harbor Pier',
+    x: -70,
+    z: 14,
+    colorHex: '#38bdf8',
+  },
+  {
+    id: 'relic-skyport-compass',
+    nameAr: 'بوصلة الملاح الجوي',
+    nameEn: 'Sky-Port Aero Compass',
+    clueAr: 'منصة ميناء السماء الشمالية الشرقية',
+    clueEn: 'North-East Sky-Port Helipad',
+    x: 64,
+    z: -48,
+    colorHex: '#14b8a6',
+  },
+  {
+    id: 'relic-library-codex',
+    nameAr: 'مخطوطة بيت الحكمة',
+    nameEn: 'House of Wisdom Codex',
+    clueAr: 'قاعة المكتبة الكبرى',
+    clueEn: 'Inside Grand Library Hall',
+    x: -40,
+    z: -28,
+    colorHex: '#fbbf24',
+  },
 ];
 
 export const CITY_BUILDINGS: readonly BuildingCollider[] = [
@@ -96,8 +302,36 @@ export const CITY_BUILDINGS: readonly BuildingCollider[] = [
     enterable: true,
     doorSide: 'west',
   },
+  // Enterable Private Player Home ("منزل المستكشف") with live Trophy & Furniture showcase!
+  {
+    id: 'player-home',
+    x: -36,
+    z: 56,
+    halfW: 6.8,
+    halfD: 5.8,
+    height: 5.6,
+    kind: 'home',
+    color: 0xede6d8,
+    accent: 0xf59e0b,
+    enterable: true,
+    doorSide: 'north',
+  },
+  // Enterable Sabaean Heritage Archaeological Pavilion
+  {
+    id: 'heritage-pavilion',
+    x: 62,
+    z: 60,
+    halfW: 6.4,
+    halfD: 5.6,
+    height: 5.8,
+    kind: 'heritage',
+    color: 0xdfd0b4,
+    accent: 0xd97706,
+    enterable: true,
+    doorSide: 'west',
+  },
 
-  // Surrounding solid architectural skyline
+  // Surrounding solid architectural skyline + Sky-Port + Harbor Port
   { id: 'academy-east', x: 16, z: -12, halfW: 4.2, halfD: 4.2, height: 9.5, kind: 'lab', color: 0xcbd7dc, accent: 0x0ea5e9 },
   { id: 'academy-west', x: -16, z: -12, halfW: 4.2, halfD: 4.2, height: 9.0, kind: 'library', color: 0xd9d2c4, accent: 0xd97706 },
   { id: 'lib-annex', x: -57, z: -18, halfW: 5, halfD: 6, height: 7.5, kind: 'house', color: 0xd7dfe2, accent: 0x3b82f6 },
@@ -105,9 +339,11 @@ export const CITY_BUILDINGS: readonly BuildingCollider[] = [
   { id: 'lab-tower-1', x: 42, z: -26, halfW: 6, halfD: 6, height: 20, kind: 'tower', color: 0x8ea7b5, accent: 0x06b6d4 },
   { id: 'lab-tower-2', x: 56, z: -16, halfW: 5.5, halfD: 5.5, height: 15, kind: 'lab', color: 0xaabcc6, accent: 0x14b8a6 },
   { id: 'obs-base', x: 0, z: -56, halfW: 6, halfD: 6, height: 7.5, kind: 'observatory', color: 0xd8dce0, accent: 0xf59e0b },
-  { id: 'energy-sub', x: 60, z: 48, halfW: 4.5, halfD: 4.5, height: 6.0, kind: 'energy', color: 0xadc2c8, accent: 0xf59e0b },
+  { id: 'skyport-terminal', x: 64, z: -60, halfW: 6.2, halfD: 4.8, height: 7.2, kind: 'skyport', color: 0xcfe2eb, accent: 0x0284c7 },
+  { id: 'harbor-warehouse', x: -64, z: 26, halfW: 5.2, halfD: 4.5, height: 5.8, kind: 'harbor', color: 0xd4c9b8, accent: 0x0ea5e9 },
+  { id: 'energy-sub', x: 60, z: 46, halfW: 4.5, halfD: 4.5, height: 6.0, kind: 'energy', color: 0xadc2c8, accent: 0xf59e0b },
   { id: 'civic-1', x: -54, z: 34, halfW: 5, halfD: 5, height: 8.5, kind: 'house', color: 0xd8dad6, accent: 0x10b981 },
-  { id: 'civic-2', x: -46, z: 52, halfW: 6, halfD: 4.5, height: 7.0, kind: 'house', color: 0xe2dfd5, accent: 0xf59e0b },
+  { id: 'civic-2-west', x: -54, z: 58, halfW: 5.2, halfD: 4.2, height: 6.6, kind: 'house', color: 0xe2dfd5, accent: 0xf59e0b },
   { id: 'civic-3', x: -16, z: 52, halfW: 5.5, halfD: 4.5, height: 10.5, kind: 'tower', color: 0xbacbd1, accent: 0x0ea5e9 },
   { id: 'civic-4', x: 18, z: 50, halfW: 5.5, halfD: 4.5, height: 12.5, kind: 'tower', color: 0xaabdc5, accent: 0x14b8a6 },
 ];
@@ -280,7 +516,7 @@ export function findSafeSpawn(
   return { x: 0, z: 26 };
 }
 
-export type VehicleKind = 'shuttle' | 'eco-car' | 'bike' | 'boat';
+export type VehicleKind = 'shuttle' | 'school-bus' | 'eco-car' | 'bike' | 'boat';
 
 export interface RoadVehiclePath {
   id: string;
@@ -293,12 +529,21 @@ export interface RoadVehiclePath {
   pos: number;
 }
 
+export const TRAFFIC_INTERSECTIONS: readonly { x: number; z: number }[] = [
+  { x: -22.5, z: 26 },
+  { x: 22.5, z: 26 },
+  { x: -22.5, z: -21 },
+  { x: 22.5, z: -21 },
+];
+
 export const VEHICLE_PATHS_INITIAL: readonly RoadVehiclePath[] = [
-  { id: 'v1', axis: 'x', laneOffset: 24.5, dir: 1, speed: 9.5, color: 0x10b981, kind: 'shuttle', pos: -40 },
-  { id: 'v2', axis: 'x', laneOffset: 27.5, dir: -1, speed: 12, color: 0xf59e0b, kind: 'eco-car', pos: 28 },
-  { id: 'v3', axis: 'x', laneOffset: -19.5, dir: 1, speed: 10.5, color: 0x0ea5e9, kind: 'eco-car', pos: -12 },
+  { id: 'bus-1', axis: 'x', laneOffset: 24.4, dir: 1, speed: 9.2, color: 0xf59e0b, kind: 'school-bus', pos: -18 },
+  { id: 'v1', axis: 'x', laneOffset: 24.5, dir: 1, speed: 9.2, color: 0x10b981, kind: 'shuttle', pos: -52 },
+  { id: 'v2', axis: 'x', laneOffset: 27.6, dir: -1, speed: 12.2, color: 0xe11d48, kind: 'eco-car', pos: 28 },
+  { id: 'v3', axis: 'x', laneOffset: -19.5, dir: 1, speed: 10.6, color: 0x0ea5e9, kind: 'eco-car', pos: -12 },
+  { id: 'bus-2', axis: 'z', laneOffset: 24.1, dir: -1, speed: 8.5, color: 0xfbbf24, kind: 'school-bus', pos: 46 },
   { id: 'v4', axis: 'x', laneOffset: -22.5, dir: -1, speed: 14, color: 0x2dd4bf, kind: 'bike', pos: 38 },
-  { id: 'v5', axis: 'z', laneOffset: 22.5, dir: 1, speed: 13.5, color: 0x6366f1, kind: 'bike', pos: -32 },
+  { id: 'v5', axis: 'z', laneOffset: 20.9, dir: 1, speed: 13.5, color: 0x6366f1, kind: 'bike', pos: -32 },
   { id: 'v6', axis: 'z', laneOffset: -22.5, dir: -1, speed: 9.5, color: 0xe2e8f0, kind: 'eco-car', pos: 22 },
   // Driveable River Boats!
   { id: 'boat-1', axis: 'x', laneOffset: RIVER_Z_CENTER, dir: 1, speed: 7.5, color: 0x0284c7, kind: 'boat', pos: -16 },

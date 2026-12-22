@@ -1,10 +1,32 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import {
+  ArenaRobotSnapshot,
+  CITY_INCIDENTS_SEED,
+} from '../src/core/advancedAiSystems';
 
 export type AgeBracket = 'child' | 'teen' | 'adult';
 export type MatchMode = 'solo' | 'duo' | 'squad' | 'explore';
 export type MapId = 'metropolis' | 'island';
+
+export interface SyncedProfileSnapshot {
+  practiceXp: number;
+  coins: number;
+  gems: number;
+  appearance: Record<string, unknown>;
+  homeState: Record<string, unknown>;
+  updatedAt: number;
+}
+
+export interface WorldFeedEntry {
+  id: string;
+  kind: 'match' | 'relic' | 'room' | 'club';
+  actorName: string;
+  textAr: string;
+  textEn: string;
+  at: number;
+}
 
 export interface ExplorerAccount {
   id: string;
@@ -24,6 +46,7 @@ export interface ExplorerAccount {
   friends: string[];
   registeredTournaments: string[];
   completedDailyIds: string[];
+  profileState?: SyncedProfileSnapshot;
   createdAt: number;
   lastSeenAt: number;
 }
@@ -70,6 +93,36 @@ export interface TournamentRecord {
   status: 'open' | 'active' | 'completed';
 }
 
+export interface GlobalEventRecord {
+  id: string;
+  titleAr: string;
+  titleEn: string;
+  descAr: string;
+  descEn: string;
+  goal: number;
+  progress: number;
+  rewardCoins: number;
+  rewardXp: number;
+  contributors: Record<string, number>;
+}
+
+export interface CityIncidentRecord {
+  id: string;
+  titleAr: string;
+  titleEn: string;
+  descAr: string;
+  descEn: string;
+  districtAr: string;
+  districtEn: string;
+  x: number;
+  z: number;
+  colorHex: string;
+  goal: number;
+  progress: number;
+  solutions: { id: string; ar: string; en: string; pts: number }[];
+  contributors: Record<string, number>;
+}
+
 export interface PersistedStore {
   schemaVersion: number;
   seasonNumber: number;
@@ -81,6 +134,10 @@ export interface PersistedStore {
   matchRecords: MatchHistoryRecord[];
   processedSyncKeys: string[];
   antiCheatEvents: { type: string; accountId: string; detail: string; at: number }[];
+  worldFeed: WorldFeedEntry[];
+  globalEvents: GlobalEventRecord[];
+  cityIncidents: CityIncidentRecord[];
+  arenaRobots: ArenaRobotSnapshot[];
   reportsCount: number;
 }
 
@@ -166,6 +223,100 @@ export function createInitialStore(): PersistedStore {
     matchRecords: [],
     processedSyncKeys: [],
     antiCheatEvents: [],
+    worldFeed: [],
+    globalEvents: [
+      {
+        id: 'gev-eco-forest',
+        titleAr: 'تشجير حديقة رتقاء العالمية',
+        titleEn: 'Global Eco-Forest Drive',
+        descAr: 'يتعاون المستكشفون من مختلف الدول لغرس أشجار المعرفة حول النهر والشلال.',
+        descEn: 'Explorers worldwide collaborate to plant knowledge groves around the river.',
+        goal: 120,
+        progress: 42,
+        rewardCoins: 60,
+        rewardXp: 70,
+        contributors: {},
+      },
+      {
+        id: 'gev-edu-sat',
+        titleAr: 'إطلاق القمر التعليمي المشترك',
+        titleEn: 'Community Education Satellite',
+        descAr: 'اجمع نقاط الأبحاث والروبوتات لإطلاق قمر رصد بيئي يخدم المدارس والجامعات.',
+        descEn: 'Pool science & robot research points to launch a shared school satellite.',
+        goal: 180,
+        progress: 68,
+        rewardCoins: 85,
+        rewardXp: 100,
+        contributors: {},
+      },
+    ],
+    cityIncidents: CITY_INCIDENTS_SEED.map((inc) => ({
+      ...inc,
+      solutions: inc.solutions.map((s) => ({ ...s })),
+      contributors: {},
+    })),
+    arenaRobots: [
+      {
+        id: 'seed-bot-kyoto',
+        ownerName: 'أكاديمية كيوتو',
+        countryCode: 'JP',
+        robotName: 'سراج كيوتو',
+        level: 2,
+        int: 28,
+        agi: 20,
+        coop: 22,
+        behavior: 'analyst',
+        policy: { obstacle: 'scan', lowEnergy: 'conserve', behindRival: 'precision-line' },
+        rating: 1020,
+        wins: 4,
+        isSeed: true,
+      },
+      {
+        id: 'seed-bot-marib',
+        ownerName: 'نادي مأرب العلمي',
+        countryCode: 'YE',
+        robotName: 'طيف سبأ',
+        level: 3,
+        int: 26,
+        agi: 29,
+        coop: 24,
+        behavior: 'scout',
+        policy: { obstacle: 'reroute', lowEnergy: 'solar-harvest', behindRival: 'adapt-speed' },
+        rating: 1065,
+        wins: 7,
+        isSeed: true,
+      },
+      {
+        id: 'seed-bot-cordoba',
+        ownerName: 'مختبر قرطبة',
+        countryCode: 'ES',
+        robotName: 'نور الأندلس',
+        level: 3,
+        int: 27,
+        agi: 22,
+        coop: 31,
+        behavior: 'supporter',
+        policy: { obstacle: 'collaborate', lowEnergy: 'relay', behindRival: 'hazard-bait' },
+        rating: 1045,
+        wins: 5,
+        isSeed: true,
+      },
+      {
+        id: 'seed-bot-toronto',
+        ownerName: 'فريق الأفق',
+        countryCode: 'CA',
+        robotName: 'أفق الشمال',
+        level: 4,
+        int: 32,
+        agi: 28,
+        coop: 30,
+        behavior: 'builder',
+        policy: { obstacle: 'scan', lowEnergy: 'solar-harvest', behindRival: 'precision-line' },
+        rating: 1110,
+        wins: 11,
+        isSeed: true,
+      },
+    ],
     reportsCount: 0,
   };
 }
@@ -197,6 +348,19 @@ export class PersistenceManager {
         matchRecords: Array.isArray(parsed.matchRecords) ? parsed.matchRecords : [],
         antiCheatEvents: Array.isArray(parsed.antiCheatEvents) ? parsed.antiCheatEvents : [],
         processedSyncKeys: Array.isArray(parsed.processedSyncKeys) ? parsed.processedSyncKeys : [],
+        worldFeed: Array.isArray(parsed.worldFeed) ? parsed.worldFeed : [],
+        globalEvents:
+          Array.isArray(parsed.globalEvents) && parsed.globalEvents.length > 0
+            ? parsed.globalEvents
+            : createInitialStore().globalEvents,
+        cityIncidents:
+          Array.isArray(parsed.cityIncidents) && parsed.cityIncidents.length > 0
+            ? parsed.cityIncidents
+            : createInitialStore().cityIncidents,
+        arenaRobots:
+          Array.isArray(parsed.arenaRobots) && parsed.arenaRobots.length > 0
+            ? parsed.arenaRobots
+            : createInitialStore().arenaRobots,
       };
     } catch {
       return null;
@@ -265,5 +429,16 @@ export class PersistenceManager {
       .filter((r) => r.accountId === accountId)
       .slice(-limit)
       .reverse();
+  }
+
+  public pushWorldFeed(entry: Omit<WorldFeedEntry, 'id' | 'at'>): void {
+    this.store.worldFeed.push({
+      id: `wf-${crypto.randomBytes(4).toString('hex')}`,
+      at: Date.now(),
+      ...entry,
+    });
+    if (this.store.worldFeed.length > 40) {
+      this.store.worldFeed = this.store.worldFeed.slice(-40);
+    }
   }
 }

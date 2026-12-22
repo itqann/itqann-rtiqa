@@ -4,19 +4,38 @@ import { MatchSnapshot } from '../core/matchEngine';
 import {
   BRIDGE_X_CENTERS,
   CITY_BUILDINGS,
+  getTrainPose,
   RECALL_STATIONS,
   RIVER_HALF_WIDTH,
   RIVER_Z_CENTER,
+  TRAIN_LOOP_HALF_X,
+  TRAIN_LOOP_HALF_Z,
+  WORLD_NPCS,
+  WORLD_RELICS,
 } from '../world/cityLayout';
+
+import { FAST_TRAVEL_POINTS, MYSTERY_ZONES } from '../core/progressionSystems';
+import { CITY_INCIDENTS_SEED } from '../core/advancedAiSystems';
 
 interface FullMapModalProps {
   snapshot: MatchSnapshot;
+  discoveredRelics?: readonly string[];
+  discoveredMysteries?: readonly string[];
   arabic: boolean;
   onPlacePin: (x: number, z: number) => void;
+  onFastTravel?: (x: number, z: number, label: string) => void;
   onClose: () => void;
 }
 
-export function FullMapModal({ snapshot, arabic, onPlacePin, onClose }: FullMapModalProps) {
+export function FullMapModal({
+  snapshot,
+  discoveredRelics = [],
+  discoveredMysteries = [],
+  arabic,
+  onPlacePin,
+  onFastTravel,
+  onClose,
+}: FullMapModalProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const size = 460;
 
@@ -38,6 +57,23 @@ export function FullMapModal({ snapshot, arabic, onPlacePin, onClose }: FullMapM
       ctx.fillStyle = '#8b7b55';
       ctx.fillRect(14, 14, size - 28, size - 28);
     }
+
+    // Perimeter Electric Rail Loop
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
+    ctx.setLineDash([5, 4]);
+    ctx.lineWidth = 2;
+    ctx.strokeRect(
+      toX(-TRAIN_LOOP_HALF_X),
+      toY(-TRAIN_LOOP_HALF_Z),
+      TRAIN_LOOP_HALF_X * 2 * scale,
+      TRAIN_LOOP_HALF_Z * 2 * scale,
+    );
+    ctx.setLineDash([]);
+
+    // Moving Sky-Train Dot
+    const train = getTrainPose(snapshot.elapsedSeconds);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(toX(train.x) - 5, toY(train.z) - 5, 10, 10);
 
     // River
     ctx.fillStyle = snapshot.mapId === 'island' ? '#14a6bf' : '#1f6f8e';
@@ -61,9 +97,10 @@ export function FullMapModal({ snapshot, arabic, onPlacePin, onClose }: FullMapM
     ctx.fillRect(toX(-22.5) - 5, 0, 10, size);
     ctx.fillRect(toX(22.5) - 5, 0, 10, size);
 
-    // Buildings (enterable highlighted in teal!)
+    // Buildings (enterable highlighted in teal, Player Home highlighted gold!)
     for (const b of CITY_BUILDINGS) {
-      ctx.fillStyle = b.enterable ? '#0d9488' : 'rgba(148, 163, 184, 0.55)';
+      ctx.fillStyle =
+        b.kind === 'home' ? '#f59e0b' : b.enterable ? '#0d9488' : 'rgba(148, 163, 184, 0.55)';
       ctx.fillRect(
         toX(b.x - b.halfW),
         toY(b.z - b.halfD),
@@ -71,7 +108,7 @@ export function FullMapModal({ snapshot, arabic, onPlacePin, onClose }: FullMapM
         b.halfD * 2 * scale,
       );
       if (b.enterable) {
-        ctx.strokeStyle = '#99f6e4';
+        ctx.strokeStyle = b.kind === 'home' ? '#fef3c7' : '#99f6e4';
         ctx.lineWidth = 1.2;
         ctx.strokeRect(
           toX(b.x - b.halfW),
@@ -82,12 +119,75 @@ export function FullMapModal({ snapshot, arabic, onPlacePin, onClose }: FullMapM
       }
     }
 
-    // District labels
-    ctx.font = 'bold 11px "Cairo", "Plus Jakarta Sans", sans-serif';
+    // World NPCs (cyan dots)
+    ctx.fillStyle = '#22d3ee';
+    for (const npc of WORLD_NPCS) {
+      ctx.beginPath();
+      ctx.arc(toX(npc.homeX), toY(npc.homeZ), 3.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Undiscovered Knowledge Relics (gold stars)
+    for (const relic of WORLD_RELICS) {
+      if (discoveredRelics.includes(relic.id)) continue;
+      const rx = toX(relic.x);
+      const ry = toY(relic.z);
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.arc(rx, ry, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Undiscovered Mystery Zones (violet diamonds)
+    for (const mz of MYSTERY_ZONES) {
+      if (discoveredMysteries.includes(mz.id)) continue;
+      const mx = toX(mz.x);
+      const my = toY(mz.z);
+      ctx.fillStyle = '#a78bfa';
+      ctx.beginPath();
+      ctx.moveTo(mx, my - 6);
+      ctx.lineTo(mx + 6, my);
+      ctx.lineTo(mx, my + 6);
+      ctx.lineTo(mx - 6, my);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#f5f3ff';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+    }
+
+    // Active City Incident Beacons (amber triangles)
+    for (const inc of CITY_INCIDENTS_SEED) {
+      const ix = toX(inc.x);
+      const iy = toY(inc.z);
+      ctx.fillStyle = inc.colorHex;
+      ctx.beginPath();
+      ctx.moveTo(ix, iy - 6.5);
+      ctx.lineTo(ix + 6, iy + 5);
+      ctx.lineTo(ix - 6, iy + 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+    }
+
+    // District labels with collision-free vertical offsets
+    ctx.font = 'bold 10px "Cairo", "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillStyle = '#f8fafc';
     for (const d of DISTRICTS) {
-      ctx.fillText(arabic ? d.nameAr : d.nameEn, toX(d.x), toY(d.z) - 8);
+      const dy =
+        d.id === 'home'
+          ? 24
+          : d.id === 'heritage'
+            ? -14
+            : d.id === 'harbor'
+              ? -14
+              : d.id === 'park'
+                ? -10
+                : -8;
+      ctx.fillText(arabic ? d.nameAr : d.nameEn, toX(d.x), toY(d.z) + dy);
     }
 
     // Recall Stations (emerald diamonds)
@@ -208,7 +308,7 @@ export function FullMapModal({ snapshot, arabic, onPlacePin, onClose }: FullMapM
     ctx.closePath();
     ctx.fill();
     ctx.restore();
-  }, [snapshot, arabic]);
+  }, [snapshot, arabic, discoveredRelics, discoveredMysteries]);
 
   const handleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -259,20 +359,60 @@ export function FullMapModal({ snapshot, arabic, onPlacePin, onClose }: FullMapM
           />
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center justify-center gap-4 text-[11px] text-slate-300">
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-3 text-[11px] text-slate-300">
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block h-2.5 w-2.5 rounded-sm bg-amber-500" />
+            {arabic ? 'منزلك' : 'Your Home'}
+          </span>
           <span className="flex items-center gap-1.5">
             <span className="inline-block h-2.5 w-2.5 rounded-sm bg-teal-500" />
-            {arabic ? 'مبانٍ قابلة للدخول' : 'Enterable Buildings'}
+            {arabic ? 'مبانٍ قابلة للدخول' : 'Enterable'}
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block h-2.5 w-2.5 rounded-full bg-cyan-400" />
+            {arabic ? 'سكان/مهام' : 'NPC Quests'}
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block h-2.5 w-2.5 rounded-sm bg-sky-400" />
+            {arabic ? 'القطار' : 'Sky-Train'}
           </span>
           <span className="flex items-center gap-1.5">
             <span className="inline-block h-2.5 w-2.5 rotate-45 bg-emerald-400" />
-            {arabic ? 'محطة استدعاء' : 'Recall Station'}
+            {arabic ? 'محطة استدعاء' : 'Recall'}
           </span>
           <span className="flex items-center gap-1.5">
             <span className="inline-block h-2.5 w-2.5 rounded-full bg-amber-400" />
-            {arabic ? 'إمداد جوي / إشارة' : 'Air Drop / Ping'}
+            {arabic ? 'آثار/إمداد' : 'Relic / Drop'}
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block h-2.5 w-2.5 rotate-45 bg-violet-400" />
+            {arabic ? 'منطقة غامضة' : 'Mystery Zone'}
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block h-0 w-0 border-x-[5px] border-b-[9px] border-x-transparent border-b-amber-400" />
+            {arabic ? 'مهمة مدينة' : 'City Incident'}
           </span>
         </div>
+
+        {onFastTravel && snapshot.mode === 'explore' && (
+          <div className="mt-3 border-t border-slate-700/60 pt-2.5">
+            <div className="mb-1.5 text-[10px] font-bold text-teal-300">
+              {arabic ? 'انتقال سريع بين مناطق العالم:' : 'Fast Travel Destinations:'}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {FAST_TRAVEL_POINTS.map((ft) => (
+                <button
+                  key={ft.id}
+                  type="button"
+                  onClick={() => onFastTravel(ft.x, ft.z, arabic ? ft.nameAr : ft.nameEn)}
+                  className="cursor-pointer rounded border border-slate-700 bg-slate-800/80 px-2 py-1 text-[10px] font-semibold text-slate-100 hover:border-teal-400 hover:bg-teal-950/60"
+                >
+                  {arabic ? ft.nameAr : ft.nameEn}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -6,6 +6,7 @@ import {
   DailyEventInfo,
   FriendInfo,
   LeaderboardEntry,
+  LiveWorldStatus,
   MatchRecordEntry,
   MultiplayerRoomInfo,
   OnlineAccount,
@@ -30,6 +31,7 @@ interface GlobalHubModalProps {
   onRefreshAccount: () => Promise<void>;
   onUpdateAccount: (displayName: string, ageBracket: 'child' | 'teen' | 'adult') => Promise<void>;
   onCreateRoom: (isPublic: boolean) => void;
+  onQuickExplore?: () => void;
   onJoinRoom: (code: string) => void;
   onLeaveRoom: () => void;
   onToggleReady: (ready: boolean) => void;
@@ -71,6 +73,7 @@ export function GlobalHubModal({
   onRefreshAccount,
   onUpdateAccount,
   onCreateRoom,
+  onQuickExplore,
   onJoinRoom,
   onLeaveRoom,
   onToggleReady,
@@ -82,6 +85,7 @@ export function GlobalHubModal({
   const [tab, setTab] = useState<HubTab>('rooms');
   const [roomCodeInput, setRoomCodeInput] = useState('');
   const [publicRooms, setPublicRooms] = useState<MultiplayerRoomInfo[]>([]);
+  const [liveWorld, setLiveWorld] = useState<LiveWorldStatus | null>(null);
   const [leaderboard, setLeaderboard] = useState<{ seasonNameAr: string; seasonNameEn: string; entries: LeaderboardEntry[] } | null>(null);
   const [matchHistory, setMatchHistory] = useState<MatchRecordEntry[]>([]);
   const [tournaments, setTournaments] = useState<TournamentInfo[]>([]);
@@ -109,8 +113,14 @@ export function GlobalHubModal({
     let active = true;
     const load = async () => {
       if (tab === 'rooms') {
-        const res = await onlineClient.fetchPublicRooms();
-        if (active) setPublicRooms(res.rooms);
+        const [roomsRes, liveRes] = await Promise.all([
+          onlineClient.fetchPublicRooms(),
+          onlineClient.fetchLiveWorldStatus(),
+        ]);
+        if (active) {
+          setPublicRooms(roomsRes.rooms);
+          if (liveRes) setLiveWorld(liveRes);
+        }
       } else if (tab === 'rankings') {
         const [lbRes, histRes] = await Promise.all([
           onlineClient.fetchLeaderboards(),
@@ -164,9 +174,18 @@ export function GlobalHubModal({
             <h2 className="text-base font-extrabold text-slate-50 sm:text-lg">
               {L('مركز رتقاء العالمي للتنافس والمجتمع', 'Rtiqa Global Competitive Hub')}
             </h2>
-            <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-300 font-mono-num">
-              <span className={`inline-block h-2 w-2 rounded-full ${wsConnected ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-              <span>{wsConnected ? L('متصل بالخادم المباشر (WebSocket)', 'Live Server Connected (WS)') : L('وضع التدريب المحلي', 'Offline Practice Mode')}</span>
+            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-300 font-mono-num">
+              <span className={wsConnected ? 'font-bold text-emerald-300' : 'font-bold text-amber-300'}>
+                {wsConnected ? L('متصل بالخادم المباشر', 'Live Server Connected') : L('جاري الاتصال بالخادم...', 'Connecting to Live Server...')}
+              </span>
+              {liveWorld && (
+                <>
+                  <span>·</span>
+                  <span className="text-sky-300">
+                    {L(`${liveWorld.onlineExplorers} نشطون`, `${liveWorld.onlineExplorers} Active`)}
+                  </span>
+                </>
+              )}
               {onlineAccount && (
                 <>
                   <span>·</span>
@@ -303,6 +322,29 @@ export function GlobalHubModal({
                 </div>
               ) : (
                 <div className="space-y-3">
+                  {/* One-click Live Shared Explore World */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-400/40 bg-teal-500/12 p-3.5">
+                    <div>
+                      <div className="text-sm font-extrabold text-teal-200">
+                        {L('عالم الاستكشاف الحيّ المشترك (أونلاين)', 'Shared Live Explore World (Online)')}
+                      </div>
+                      <div className="text-[11px] text-teal-100/80">
+                        {L(
+                          'ادخل فورًا عالم رتقاء الحي مع مستكشفين حقيقيين ومركبات وقطار كهربائي ومهام علمية.',
+                          'Drop straight into the persistent online world with real explorers, Sky-Train, and NPC quests.',
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={!wsConnected}
+                      onClick={() => onQuickExplore?.()}
+                      className="cursor-pointer rounded-lg bg-teal-400 px-4 py-2 text-xs font-extrabold text-slate-950 hover:bg-teal-300 disabled:opacity-40"
+                    >
+                      {L('دخول العالم المشترك', 'Enter Live World')}
+                    </button>
+                  </div>
+
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-amber-500/12 p-3.5">
                     <div>
                       <div className="text-sm font-extrabold text-amber-200">
@@ -394,7 +436,7 @@ export function GlobalHubModal({
                 <div className="mb-2 text-xs font-bold text-slate-200">{L('الغرف العامة المتاحة الآن', 'Open Public Rooms')}</div>
                 {publicRooms.length === 0 ? (
                   <div className="rounded-lg border border-slate-700/60 bg-slate-900/40 p-3 text-xs text-slate-400">
-                    {L('لا توجد غرف عامة أخرى الآن — أنشئ غرفة وشارك الرمز مع أصدقائك أو افتح تبويبًا آخر للاختبار الحقيقي.', 'No open public rooms yet — create one and share the code with friends (or open a second tab to test live sync).')}
+                    {L('لا توجد غرف عامة منتظرة الآن — أنشئ غرفة أو ادخل عالم الاستكشاف المشترك أعلاه فورًا.', 'No waiting public rooms — create a room or enter Shared Live World above right away.')}
                   </div>
                 ) : (
                   <div className="space-y-2">
@@ -419,6 +461,24 @@ export function GlobalHubModal({
                   </div>
                 )}
               </div>
+
+              {liveWorld && liveWorld.feed.length > 0 && (
+                <div className="border-t border-slate-700/60 pt-3">
+                  <div className="mb-2 text-xs font-bold text-slate-200">
+                    {L('النشاط العالمي المباشر', 'Live Global World Feed')}
+                  </div>
+                  <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                    {liveWorld.feed.slice(0, 8).map((ev) => (
+                      <div key={ev.id} className="flex items-center justify-between rounded-lg border border-slate-700/50 bg-slate-900/50 px-3 py-1.5 text-[11px]">
+                        <span className="text-slate-200">{L(ev.textAr, ev.textEn)}</span>
+                        <span className="text-[10px] text-slate-400 font-mono-num">
+                          {new Date(ev.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

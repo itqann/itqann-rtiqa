@@ -1,14 +1,20 @@
 import {
+  BUDDY_SKIN_OPTIONS,
   ExplorerAppearance,
   EyewearId,
   HAIR_PALETTE,
   HeadwearId,
   JACKET_PALETTE,
+  PARACHUTE_SKIN_OPTIONS,
+  SHOE_OPTIONS,
+  SHOE_PALETTE,
   SKIN_PALETTE,
 } from '../core/catalog';
+import { PlayerHomeState } from '../core/profileStore';
 
 interface CharacterStudioModalProps {
   appearance: ExplorerAppearance;
+  homeState?: PlayerHomeState;
   arabic: boolean;
   onChange: (next: ExplorerAppearance) => void;
   onClose: () => void;
@@ -16,6 +22,7 @@ interface CharacterStudioModalProps {
 
 export function CharacterStudioModal({
   appearance,
+  homeState,
   arabic,
   onChange,
   onClose,
@@ -35,15 +42,25 @@ export function CharacterStudioModal({
     { id: 'tech-visor', ar: 'عدسة رقمية', en: 'Tech Visor' },
   ];
 
+  const availableShoes = homeState
+    ? SHOE_OPTIONS.filter((s) => homeState.unlockedShoes.includes(s.id))
+    : SHOE_OPTIONS;
+  const availableChutes = homeState
+    ? PARACHUTE_SKIN_OPTIONS.filter((p) => homeState.unlockedParachutes.includes(p.id))
+    : PARACHUTE_SKIN_OPTIONS;
+  const availableBuddies = homeState
+    ? BUDDY_SKIN_OPTIONS.filter((b) => homeState.unlockedBuddies.includes(b.id))
+    : BUDDY_SKIN_OPTIONS;
+
   return (
     <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-end p-4">
       <div
         dir={arabic ? 'rtl' : 'ltr'}
-        className="pointer-events-auto w-full max-w-[360px] rounded-xl border border-teal-400/30 bg-[#0e1f27]/95 p-5 shadow-2xl"
+        className="rtiqa-scroll pointer-events-auto max-h-[88vh] w-full max-w-[375px] overflow-y-auto rounded-xl border border-teal-400/30 bg-[#0e1f27]/95 p-5 shadow-2xl"
       >
         <div className="flex items-center justify-between border-b border-slate-700/60 pb-3">
           <h2 className="text-lg font-bold text-slate-50">
-            {arabic ? 'تخصيص الشخصية' : 'Explorer Studio'}
+            {arabic ? 'تخصيص الشخصية والمعدات' : 'Explorer Studio'}
           </h2>
           <button
             type="button"
@@ -107,6 +124,39 @@ export function CharacterStudioModal({
           </div>
 
           <div>
+            <div className="mb-1.5 text-xs text-slate-300">{arabic ? 'الأحذية ولونها' : 'Shoes & Tint'}</div>
+            <div className="flex flex-wrap gap-1.5">
+              {availableShoes.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => onChange({ ...appearance, shoeStyle: s.id })}
+                  className={`cursor-pointer rounded px-2.5 py-1.5 text-xs font-semibold ${
+                    (appearance.shoeStyle ?? 'sneakers') === s.id
+                      ? 'bg-teal-500 text-slate-950'
+                      : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                  }`}
+                >
+                  {arabic ? s.nameAr : s.nameEn}
+                </button>
+              ))}
+            </div>
+            <div className="mt-2 flex gap-1.5">
+              {SHOE_PALETTE.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => onChange({ ...appearance, shoeColor: c })}
+                  className={`h-6 w-6 cursor-pointer rounded-full border-2 ${
+                    (appearance.shoeColor ?? '#e2e8f0') === c ? 'border-teal-300 scale-110' : 'border-slate-600'
+                  }`}
+                  style={{ backgroundColor: c }}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div>
             <div className="mb-1.5 text-xs text-slate-300">{arabic ? 'القبعة / الخوذة' : 'Headwear'}</div>
             <div className="flex flex-wrap gap-1.5">
               {headwearOptions.map((o) => (
@@ -141,6 +191,46 @@ export function CharacterStudioModal({
                   }`}
                 >
                   {arabic ? o.ar : o.en}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="mb-1.5 text-xs text-slate-300">{arabic ? 'مظلة الهبوط' : 'Parachute Skin'}</div>
+            <div className="flex flex-wrap gap-1.5">
+              {availableChutes.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => onChange({ ...appearance, parachuteSkin: c.id })}
+                  className={`cursor-pointer rounded px-2.5 py-1.5 text-xs font-semibold ${
+                    (appearance.parachuteSkin ?? 'rtiqa-teal') === c.id
+                      ? 'bg-sky-400 text-slate-950'
+                      : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                  }`}
+                >
+                  {arabic ? c.nameAr : c.nameEn}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="mb-1.5 text-xs text-slate-300">{arabic ? 'الرفيق «رافق»' : 'Buddy Drone Style'}</div>
+            <div className="flex flex-wrap gap-1.5">
+              {availableBuddies.map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => onChange({ ...appearance, buddySkin: b.id })}
+                  className={`cursor-pointer rounded px-2.5 py-1.5 text-xs font-semibold ${
+                    (appearance.buddySkin ?? 'orb-classic') === b.id
+                      ? 'bg-emerald-400 text-slate-950'
+                      : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                  }`}
+                >
+                  {arabic ? b.nameAr : b.nameEn}
                 </button>
               ))}
             </div>

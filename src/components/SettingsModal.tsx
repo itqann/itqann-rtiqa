@@ -1,7 +1,9 @@
 import { WeatherMode } from '../core/catalog';
+import { DifficultyLevel } from '../core/challenges';
 import { GraphicsQuality, TimeMode } from '../core/profileStore';
 
 interface SettingsModalProps {
+  difficulty?: DifficultyLevel;
   graphics: GraphicsQuality;
   timeMode: TimeMode;
   weatherMode: WeatherMode;
@@ -10,6 +12,7 @@ interface SettingsModalProps {
   touchOpacity: number;
   cameraSensitivity: number;
   arabic: boolean;
+  onDifficultyChange?: (d: DifficultyLevel) => void;
   onGraphicsChange: (g: GraphicsQuality) => void;
   onTimeModeChange: (t: TimeMode) => void;
   onWeatherModeChange: (w: WeatherMode) => void;
@@ -23,6 +26,7 @@ interface SettingsModalProps {
 }
 
 export function SettingsModal({
+  difficulty = 'scholar',
   graphics,
   timeMode,
   weatherMode,
@@ -31,6 +35,7 @@ export function SettingsModal({
   touchOpacity,
   cameraSensitivity,
   arabic,
+  onDifficultyChange,
   onGraphicsChange,
   onTimeModeChange,
   onWeatherModeChange,
@@ -85,6 +90,37 @@ export function SettingsModal({
         </div>
 
         <div className="mt-4 space-y-3.5">
+          {onDifficultyChange && (
+            <div>
+              <div className="mb-1.5 text-xs font-semibold text-slate-300">
+                {arabic ? 'مستوى التحديات العلمية (حسب العمر والخبرة)' : 'Science Challenge Tier (Age & Skill)'}
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {[
+                  { id: 'explorer' as const, ar: 'مستكشف', en: 'Explorer', descAr: 'أعمار 7–11', descEn: 'Ages 7–11' },
+                  { id: 'scholar' as const, ar: 'باحث', en: 'Scholar', descAr: 'أعمار 12–16', descEn: 'Ages 12–16' },
+                  { id: 'master' as const, ar: 'خبير', en: 'Master', descAr: 'متقدم 17+', descEn: 'Advanced 17+' },
+                ].map((lvl) => (
+                  <button
+                    key={lvl.id}
+                    type="button"
+                    onClick={() => onDifficultyChange(lvl.id)}
+                    className={`cursor-pointer rounded py-2 text-center transition ${
+                      difficulty === lvl.id
+                        ? 'bg-emerald-400 text-slate-950 font-bold'
+                        : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                    }`}
+                  >
+                    <div className="text-xs font-bold">{arabic ? lvl.ar : lvl.en}</div>
+                    <div className={`text-[9px] ${difficulty === lvl.id ? 'text-slate-900' : 'text-slate-400'}`}>
+                      {arabic ? lvl.descAr : lvl.descEn}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div>
             <div className="mb-1.5 text-xs font-semibold text-slate-300">
               {arabic ? 'جودة الرسومات والأداء (4 مستويات)' : 'Graphics Quality (4 Tiers)'}

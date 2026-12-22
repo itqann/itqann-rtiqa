@@ -20,6 +20,9 @@ export interface ProceduralTextureSet {
   waterBump: THREE.CanvasTexture;
   contactShadow: THREE.CanvasTexture;
   terracottaMap: THREE.CanvasTexture;
+  chalkboardMap: THREE.CanvasTexture;
+  courtMap: THREE.CanvasTexture;
+  academySignMap: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -84,37 +87,47 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
   asphCtx.fillRect(36, 0, 44, 256);
   asphCtx.fillRect(176, 0, 44, 256);
 
-  // 2. Meadow Grass Texture
-  const [grC, grCtx] = makeCanvas(256, 256);
-  const [grBC, grBCtx] = makeCanvas(256, 256);
-  grCtx.fillStyle = '#5f8452';
-  grCtx.fillRect(0, 0, 256, 256);
+  // 2. High-Detail Meadow Grass Texture (fine organic blades)
+  const [grC, grCtx] = makeCanvas(512, 512);
+  const [grBC, grBCtx] = makeCanvas(512, 512);
+  grCtx.fillStyle = '#5c8a4d';
+  grCtx.fillRect(0, 0, 512, 512);
   grBCtx.fillStyle = '#808080';
-  grBCtx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 3600; i++) {
-    const x = rand() * 256;
-    const y = rand() * 256;
-    const g = 105 + Math.floor(rand() * 48);
-    const r = 72 + Math.floor(rand() * 36);
-    const b = 58 + Math.floor(rand() * 28);
-    grCtx.fillStyle = `rgb(${r},${g},${b})`;
-    grCtx.fillRect(x, y, 2 + rand() * 2, 3 + rand() * 4);
-    const bv = 95 + Math.floor(rand() * 85);
-    grBCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
-    grBCtx.fillRect(x, y, 2, 3);
-  }
-  // Soft organic soil patches
-  for (let i = 0; i < 18; i++) {
-    const cx = rand() * 256;
-    const cy = rand() * 256;
-    const rad = 16 + rand() * 34;
-    const grad = grCtx.createRadialGradient(cx, cy, 2, cx, cy, rad);
-    grad.addColorStop(0, i % 2 === 0 ? 'rgba(72, 108, 60, 0.35)' : 'rgba(130, 145, 86, 0.25)');
-    grad.addColorStop(1, 'rgba(95, 132, 82, 0)');
+  grBCtx.fillRect(0, 0, 512, 512);
+  // Soft organic tonal patches first so blades blend naturally
+  for (let i = 0; i < 36; i++) {
+    const cx = rand() * 512;
+    const cy = rand() * 512;
+    const rad = 36 + rand() * 72;
+    const grad = grCtx.createRadialGradient(cx, cy, 4, cx, cy, rad);
+    grad.addColorStop(0, i % 3 === 0 ? 'rgba(66, 110, 54, 0.34)' : i % 3 === 1 ? 'rgba(116, 148, 76, 0.28)' : 'rgba(84, 128, 66, 0.26)');
+    grad.addColorStop(1, 'rgba(92, 138, 77, 0)');
     grCtx.fillStyle = grad;
     grCtx.beginPath();
     grCtx.arc(cx, cy, rad, 0, Math.PI * 2);
     grCtx.fill();
+  }
+  grCtx.lineWidth = 1.25;
+  grBCtx.lineWidth = 1.2;
+  for (let i = 0; i < 11000; i++) {
+    const x = rand() * 512;
+    const y = rand() * 512;
+    const lean = (rand() - 0.5) * 4;
+    const len = 4 + rand() * 6;
+    const g = 112 + Math.floor(rand() * 44);
+    const r = 70 + Math.floor(rand() * 34);
+    const b = 54 + Math.floor(rand() * 24);
+    grCtx.strokeStyle = `rgba(${r},${g},${b},0.65)`;
+    grCtx.beginPath();
+    grCtx.moveTo(x, y);
+    grCtx.lineTo(x + lean, y - len);
+    grCtx.stroke();
+    const bv = 100 + Math.floor(rand() * 72);
+    grBCtx.strokeStyle = `rgb(${bv},${bv},${bv})`;
+    grBCtx.beginPath();
+    grBCtx.moveTo(x, y);
+    grBCtx.lineTo(x + lean, y - len);
+    grBCtx.stroke();
   }
 
   // 3. Coastal Sand Ripple
@@ -321,10 +334,102 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
   shCtx.fillStyle = shGrad;
   shCtx.fillRect(0, 0, 128, 128);
 
+  // 13. Classroom Green Chalkboard with Science Formulas
+  const [cbC, cbCtx] = makeCanvas(512, 256);
+  cbCtx.fillStyle = '#1b4332';
+  cbCtx.fillRect(0, 0, 512, 256);
+  cbCtx.strokeStyle = 'rgba(255,255,255,0.06)';
+  cbCtx.lineWidth = 2;
+  for (let i = 0; i < 60; i++) {
+    cbCtx.beginPath();
+    cbCtx.moveTo(rand() * 512, rand() * 256);
+    cbCtx.lineTo(rand() * 512, rand() * 256);
+    cbCtx.stroke();
+  }
+  cbCtx.strokeStyle = '#9c6644';
+  cbCtx.lineWidth = 14;
+  cbCtx.strokeRect(7, 7, 498, 242);
+  cbCtx.fillStyle = '#fefae0';
+  cbCtx.font = 'bold 28px "Cairo", "Plus Jakarta Sans", sans-serif';
+  cbCtx.textAlign = 'center';
+  cbCtx.fillText('أكاديمية رتقاء العلمية', 256, 56);
+  cbCtx.font = 'bold 22px monospace';
+  cbCtx.fillStyle = '#a8dadc';
+  cbCtx.textAlign = 'left';
+  cbCtx.fillText('F = m · a', 44, 118);
+  cbCtx.fillText('V = I · R', 44, 162);
+  cbCtx.fillText('E = m·c²', 44, 206);
+  cbCtx.strokeStyle = '#fde68a';
+  cbCtx.lineWidth = 3;
+  cbCtx.beginPath();
+  cbCtx.moveTo(310, 195);
+  cbCtx.lineTo(435, 195);
+  cbCtx.lineTo(310, 105);
+  cbCtx.closePath();
+  cbCtx.stroke();
+  cbCtx.font = 'bold 18px monospace';
+  cbCtx.fillStyle = '#fde68a';
+  cbCtx.fillText('a²+b²=c²', 345, 132);
+  cbCtx.strokeStyle = '#67e8f9';
+  cbCtx.beginPath();
+  for (let x = 0; x <= 140; x += 6) {
+    const sy = 212 + Math.sin(x * 0.14) * 14;
+    if (x === 0) cbCtx.moveTo(310 + x, sy);
+    else cbCtx.lineTo(310 + x, sy);
+  }
+  cbCtx.stroke();
+
+  // 14. Academy Sports Court Texture (basketball/futsal lines)
+  const [ctC, ctCtx] = makeCanvas(512, 256);
+  ctCtx.fillStyle = '#1e5f74';
+  ctCtx.fillRect(0, 0, 512, 256);
+  ctCtx.fillStyle = '#256f87';
+  ctCtx.fillRect(16, 16, 480, 224);
+  ctCtx.fillStyle = '#c86b3a';
+  ctCtx.fillRect(16, 76, 86, 104);
+  ctCtx.fillRect(410, 76, 86, 104);
+  ctCtx.strokeStyle = '#f8fafc';
+  ctCtx.lineWidth = 5;
+  ctCtx.strokeRect(16, 16, 480, 224);
+  ctCtx.beginPath();
+  ctCtx.moveTo(256, 16);
+  ctCtx.lineTo(256, 240);
+  ctCtx.stroke();
+  ctCtx.beginPath();
+  ctCtx.arc(256, 128, 36, 0, Math.PI * 2);
+  ctCtx.stroke();
+  ctCtx.strokeRect(16, 76, 86, 104);
+  ctCtx.strokeRect(410, 76, 86, 104);
+  ctCtx.beginPath();
+  ctCtx.arc(102, 128, 30, -Math.PI / 2, Math.PI / 2);
+  ctCtx.stroke();
+  ctCtx.beginPath();
+  ctCtx.arc(410, 128, 30, Math.PI / 2, -Math.PI / 2);
+  ctCtx.stroke();
+
+  // 15. Grand Academy Facade Sign Crest
+  const [sgC, sgCtx] = makeCanvas(512, 160);
+  sgCtx.fillStyle = '#0f2936';
+  sgCtx.fillRect(0, 0, 512, 160);
+  sgCtx.strokeStyle = '#f59e0b';
+  sgCtx.lineWidth = 8;
+  sgCtx.strokeRect(8, 8, 496, 144);
+  sgCtx.strokeStyle = '#2dd4bf';
+  sgCtx.lineWidth = 2;
+  sgCtx.strokeRect(18, 18, 476, 124);
+  sgCtx.fillStyle = '#f8fafc';
+  sgCtx.font = 'bold 42px "Cairo", "Plus Jakarta Sans", sans-serif';
+  sgCtx.textAlign = 'center';
+  sgCtx.textBaseline = 'middle';
+  sgCtx.fillText('أكاديمية رتقاء', 256, 66);
+  sgCtx.fillStyle = '#5eead4';
+  sgCtx.font = 'bold 22px "Plus Jakarta Sans", sans-serif';
+  sgCtx.fillText('RTIQA SCIENCE ACADEMY', 256, 114);
+
   const asphaltMap = finalizeTex(asphC, { repeatX: 8, repeatY: 1, anisotropy: aniso });
   const asphaltBump = finalizeTex(asphBC, { repeatX: 8, repeatY: 1, srgb: false });
-  const grassMap = finalizeTex(grC, { repeatX: 16, repeatY: 16, anisotropy: aniso });
-  const grassBump = finalizeTex(grBC, { repeatX: 16, repeatY: 16, srgb: false });
+  const grassMap = finalizeTex(grC, { repeatX: 30, repeatY: 30, anisotropy: aniso });
+  const grassBump = finalizeTex(grBC, { repeatX: 30, repeatY: 30, srgb: false });
   const sandMap = finalizeTex(sdC, { repeatX: 14, repeatY: 14, anisotropy: aniso });
   const stoneMap = finalizeTex(stC, { repeatX: 2, repeatY: 2, anisotropy: aniso });
   const stoneBump = finalizeTex(stBC, { repeatX: 2, repeatY: 2, srgb: false });
@@ -339,6 +444,12 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
   const waterMap = finalizeTex(waC, { repeatX: 10, repeatY: 1, anisotropy: aniso });
   const waterBump = finalizeTex(waBC, { repeatX: 10, repeatY: 1, srgb: false });
   const terracottaMap = finalizeTex(tcC, { repeatX: 3, repeatY: 2, anisotropy: aniso });
+  const chalkboardMap = finalizeTex(cbC, { repeatX: 1, repeatY: 1, anisotropy: aniso });
+  const courtMap = finalizeTex(ctC, { repeatX: 1, repeatY: 1, anisotropy: aniso });
+  const academySignMap = finalizeTex(sgC, { repeatX: 1, repeatY: 1, anisotropy: aniso });
+  chalkboardMap.wrapS = chalkboardMap.wrapT = THREE.ClampToEdgeWrapping;
+  courtMap.wrapS = courtMap.wrapT = THREE.ClampToEdgeWrapping;
+  academySignMap.wrapS = academySignMap.wrapT = THREE.ClampToEdgeWrapping;
 
   const contactShadow = new THREE.CanvasTexture(shC);
   contactShadow.colorSpace = THREE.SRGBColorSpace;
@@ -362,6 +473,9 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
     waterMap,
     waterBump,
     terracottaMap,
+    chalkboardMap,
+    courtMap,
+    academySignMap,
     contactShadow,
   ];
 
@@ -384,6 +498,9 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
     waterMap,
     waterBump,
     terracottaMap,
+    chalkboardMap,
+    courtMap,
+    academySignMap,
     contactShadow,
     dispose: () => {
       for (const t of all) t.dispose();
