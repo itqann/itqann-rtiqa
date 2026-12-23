@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BackpackId, BuddySkinId, ExplorerAppearance, ParachuteSkinId, ShoeStyleId } from '../core/catalog';
+import { batchStaticMeshesByMaterial } from './staticBatching';
 
 export interface ExplorerRig {
   root: THREE.Group;
@@ -874,6 +875,28 @@ export function createExplorerRig(
     nameSprite = createNameplateSprite(label.text, label.isTeammate);
     root.add(nameSprite);
   }
+
+  // Bake static sub-parts inside each rigid joint group in joint-local space
+  const dynRigMats = new Set<THREE.Material>([jacketMat, pantsMat, skinMat, hairMat]);
+  const bakeJoint = (grp: THREE.Group, skipChildren: THREE.Object3D[] = []) => {
+    const res = batchStaticMeshesByMaterial(grp, new Set(skipChildren), dynRigMats, grp);
+    if (res.mergedMeshes > 0) {
+      while (res.group.children.length > 0) grp.add(res.group.children[0]);
+    }
+  };
+  bakeJoint(headGroup, [hatMount, eyeMount]);
+  bakeJoint(torsoGroup, [headGroup, backpackMount, leftArm, rightArm]);
+  bakeJoint(leftArm, [leftElbow]);
+  bakeJoint(rightArm, [rightElbow]);
+  bakeJoint(leftElbow);
+  bakeJoint(rightElbow, [handMount]);
+  bakeJoint(leftLeg, [leftKnee]);
+  bakeJoint(rightLeg, [rightKnee]);
+  bakeJoint(leftKnee, [leftShoeMount]);
+  bakeJoint(rightKnee, [rightShoeMount]);
+  bakeJoint(backpackMount);
+  bakeJoint(hatMount);
+  bakeJoint(parachuteGroup);
 
   return {
     root,

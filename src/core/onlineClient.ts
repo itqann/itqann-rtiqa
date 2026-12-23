@@ -235,38 +235,56 @@ class RtiqaOnlineClient {
     return h;
   }
 
+  private sessionInFlight: Promise<OnlineAccount | null> | null = null;
+
   public async ensureSession(displayName?: string, ageBracket?: 'child' | 'teen' | 'adult'): Promise<OnlineAccount | null> {
-    try {
-      if (this.token && !displayName && !ageBracket) {
-        const meRes = await fetch('/api/v1/auth/me', { headers: this.getHeaders() });
-        if (meRes.ok) {
-          const data = (await meRes.json()) as { account: OnlineAccount };
-          this.account = data.account;
-          this.connectWs();
-          return this.account;
+    if (!displayName && !ageBracket && this.sessionInFlight) {
+      return this.sessionInFlight;
+    }
+
+    const run = async (): Promise<OnlineAccount | null> => {
+      try {
+        if (this.token && !displayName && !ageBracket) {
+          const meRes = await fetch('/api/v1/auth/me', { headers: this.getHeaders() });
+          if (meRes.ok) {
+            const data = (await meRes.json()) as { account: OnlineAccount };
+            this.account = data.account;
+            this.connectWs();
+            return this.account;
+          }
+        }
+
+        const res = await fetch('/api/v1/auth/session', {
+          method: 'POST',
+          headers: this.getHeaders(),
+          body: JSON.stringify({ displayName, ageBracket }),
+        });
+        if (!res.ok) return null;
+        const data = (await res.json()) as { token: string; account: OnlineAccount };
+        this.token = data.token;
+        this.account = data.account;
+        try {
+          window.localStorage.setItem(TOKEN_KEY, data.token);
+        } catch {
+          // Ignore storage errors
+        }
+        this.connectWs();
+        return this.account;
+      } catch {
+        this.callbacks.onStatus?.(false);
+        return null;
+      } finally {
+        if (!displayName && !ageBracket) {
+          this.sessionInFlight = null;
         }
       }
+    };
 
-      const res = await fetch('/api/v1/auth/session', {
-        method: 'POST',
-        headers: this.getHeaders(),
-        body: JSON.stringify({ displayName, ageBracket }),
-      });
-      if (!res.ok) return null;
-      const data = (await res.json()) as { token: string; account: OnlineAccount };
-      this.token = data.token;
-      this.account = data.account;
-      try {
-        window.localStorage.setItem(TOKEN_KEY, data.token);
-      } catch {
-        // Ignore storage errors
-      }
-      this.connectWs();
-      return this.account;
-    } catch {
-      this.callbacks.onStatus?.(false);
-      return null;
+    const promise = run();
+    if (!displayName && !ageBracket) {
+      this.sessionInFlight = promise;
     }
+    return promise;
   }
 
   public connectWs(): void {
@@ -442,8 +460,8 @@ class RtiqaOnlineClient {
     this.ws?.send(JSON.stringify({ type: 'loot:pickup', lootId }));
   }
 
-  public castServerAbility(slot: 1 | 2 | 3 | 4, targetId?: string): void {
-    this.ws?.send(JSON.stringify({ type: 'ability:cast', slot, targetId }));
+  public castServerAbility(slot: 1 | 2 | 3 | 4, targetId?: string, discipline?: string): void {
+    this.ws?.send(JSON.stringify({ type: 'ability:cast', slot, targetId, discipline }));
   }
 
   public requestServerDuel(defenderId?: string): void {
@@ -812,6 +830,50 @@ class RtiqaOnlineClient {
       return (await res.json()) as { opponentName: string; newRating: number; result: ArenaMatchResult };
     } catch {
       return null;
+    }
+  }
+
+  public async runScientificExchange(payload: {
+    discipline: string;
+    rivalDiscipline: string;
+    accuracy: number;
+    responseTimeSec: number;
+    gearBonusRatio: number;
+    x: number;
+    z: number;
+    rivalLevel?: number;
+    isTemporaryBorrowedTool?: boolean;
+  }): Promise<{
+    ok: boolean;
+    error?: string;
+    equalized?: boolean;
+    result?: {
+      won: boolean;
+      playerPower: number;
+      rivalPower: number;
+      resonanceMultiplier: number;
+      gearInfluencePercent: number;
+      shieldDamageToRival: number;
+      focusDelta: number;
+      masteryXpGain: number;
+      coinsGain: number;
+      summaryAr: string;
+      summaryEn: string;
+    };
+    temporaryLoot?: { itemId: string; labelAr: string; labelEn: string; temporary: true; grantsMastery: false }[];
+  }> {
+    if (!this.token) return { ok: false, error: 'offline' };
+    try {
+      const res = await fetch('/api/v1/duels/scientific-exchange', {
+        method: 'POST',
+        headers: this.getHeaders(),
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) return { ok: false, error: String(data?.error || 'failed') };
+      return data;
+    } catch {
+      return { ok: false, error: 'network' };
     }
   }
 

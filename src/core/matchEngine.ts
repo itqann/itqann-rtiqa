@@ -26,8 +26,36 @@ import {
   WORLD_RELICS,
 } from '../world/cityLayout';
 import { soundEngine } from './audio';
+import { DISCIPLINE_META, ScientificDiscipline } from './scientificCombatEngine';
+import {
+  getTacticalMechanic,
+  inferDisciplineFromTool,
+  matchScientificCombo,
+  TacticalMechanicSpec,
+} from './combatMechanicsRegistry';
+import {
+  AbilityTierUpgrade,
+  computeCustomToolGearCap,
+  CustomToolSpec,
+  EnvironmentTacticalResult,
+  evaluateEnvironmentModifiers,
+  evaluateSquadSynergy,
+  getAbilityTierUpgrade,
+  isNearBuildingCover,
+  SquadSynergySummary,
+} from './combatEnvironmentAndSynergy';
+import { KnowledgeProgressMap } from './knowledgeTreeEngine';
+import { diagnoseCombatOutcome, LossDiagnosisReport } from './dynamicAdventuresAndTutor';
+import {
+  evaluateWorldEventModifier,
+  getWorldEventById,
+} from './dynamicPhenomenaAndInventionEngine';
+import {
+  ActiveInventionEffect,
+  getInventionDeployEffect,
+} from './inWorldSimulationEngine';
 
-export type MatchMode = 'solo' | 'duo' | 'squad' | 'explore';
+export type MatchMode = 'solo' | 'duo' | 'squad' | 'explore' | 'survival' | 'domination' | 'discovery_race';
 export type MatchPhase = 'lobby' | 'airship' | 'skydiving' | 'playing' | 'ended';
 export type ExplorerStatus = 'alive' | 'downed' | 'eliminated';
 export type ResonanceElement = 'physics' | 'optics' | 'energy';
@@ -155,6 +183,20 @@ export interface WorldPulseFX {
   maxTtl: number;
 }
 
+export interface ActiveFieldZone {
+  id: string;
+  kind: 'barrier' | 'mist' | 'bloom';
+  ownerId: string;
+  teamId: number;
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+  color: string;
+  ttl: number;
+  maxTtl: number;
+}
+
 export interface DamageNumber {
   id: string;
   x: number;
@@ -270,6 +312,16 @@ export interface MatchSnapshot {
   overchargeTimer: number;
   labCooldown: number;
   canCraftItemId: string | null;
+  activeToolIndex: number;
+  activeDiscipline: ScientificDiscipline;
+  tacticalMechanic: TacticalMechanicSpec;
+  activeFieldZones: ActiveFieldZone[];
+  activeComboBanner: CombatCallout | null;
+  sparringActive: boolean;
+  environmentInfo: EnvironmentTacticalResult;
+  squadSynergy: SquadSynergySummary;
+  abilityTier: AbilityTierUpgrade;
+  lastCombatReport: LossDiagnosisReport | null;
 }
 
 export const MAX_TEAM_RECALLS = 2;
@@ -313,6 +365,7 @@ export class MatchEngine {
   public teamPings: TeamPing[] = [];
   public activeBeams: ActiveBeam[] = [];
   public pulseFx: WorldPulseFX[] = [];
+  public activeFieldZones: ActiveFieldZone[] = [];
   public damageNumbers: DamageNumber[] = [];
   public teamRecallsUsed: Record<number, number> = {};
   public events: WorldEventBanner[] = [];
@@ -327,6 +380,16 @@ export class MatchEngine {
   public overchargeTimer = 0;
   public labCooldown = 0;
   public combatCallout: CombatCallout | null = null;
+  public activeToolIndex = 0;
+  public activeDiscipline: ScientificDiscipline = 'language_logic';
+  public lastComboDiscipline: ScientificDiscipline | null = null;
+  public comboWindowTimer = 0;
+  public speedBoostTimer = 0;
+  public activeComboBanner: CombatCallout | null = null;
+  public sparringBotId: string | null = null;
+  public knowledgeProgress: KnowledgeProgressMap = {};
+  public activeCustomTool: CustomToolSpec | null = null;
+  public lastCombatReport: LossDiagnosisReport | null = null;
 
   private eventTimer = 20;
   private weatherTimer = 42;
@@ -419,10 +482,18 @@ export class MatchEngine {
     this.events = [];
     this.activeBeams = [];
     this.pulseFx = [];
+    this.activeFieldZones = [];
     this.damageNumbers = [];
     this.teamPings = [];
     this.teamRecallsUsed = {};
     this.landingPin = null;
+    this.activeToolIndex = 0;
+    this.activeDiscipline = 'language_logic';
+    this.lastComboDiscipline = null;
+    this.comboWindowTimer = 0;
+    this.speedBoostTimer = 0;
+    this.activeComboBanner = null;
+    this.sparringBotId = null;
 
     if (this.weatherMode !== 'auto') {
       this.weather = this.weatherMode;
@@ -452,7 +523,7 @@ export class MatchEngine {
     };
 
     const totalParticipants = mode === 'explore' ? 8 : 16;
-    const teamSize = mode === 'duo' ? 2 : mode === 'squad' ? 4 : 1;
+    const teamSize = mode === 'duo' ? 2 : mode === 'squad' || mode === 'domination' ? 4 : 1;
 
     this.explorers = [];
     for (let i = 0; i < totalParticipants; i++) {
@@ -820,6 +891,7 @@ export class MatchEngine {
     if (p.swimming) mult *= 0.68;
     if (p.carryingTeammateId) mult *= 0.8;
     if (this.overchargeTimer > 0) mult *= 1.14;
+    if (this.speedBoostTimer > 0) mult *= 1.22;
     return mult;
   }
 
@@ -833,6 +905,8 @@ export class MatchEngine {
   ): void {
     const p = this.getPlayer();
     if (!p || p.status !== 'alive') return;
+    p.vx = (x - p.x) * 30;
+    p.vz = (z - p.z) * 30;
     p.x = x;
     p.y = y;
     p.z = z;
@@ -888,14 +962,65 @@ export class MatchEngine {
     const stats = this.getExplorerStats(p);
 
     if (slot === 1) {
-      // Logic Beam / Physics Pulse with Field Resonance counter multiplier
-      p.abilityCooldowns[0] = 1.0;
+      // Data-Driven Diverse Tactical Mechanics across 8 scientific disciplines + Environment + Tree Tier + Squad Synergy
+      const spec = getTacticalMechanic(this.activeDiscipline);
+      const discMeta = DISCIPLINE_META[this.activeDiscipline];
+      const tierUpgrade = getAbilityTierUpgrade(this.activeDiscipline, this.knowledgeProgress);
+      const envMods = evaluateEnvironmentModifiers({
+        x: p.x,
+        z: p.z,
+        y: p.y,
+        weather: this.weather,
+        discipline: this.activeDiscipline,
+      });
+      const squadDisciplines = this.explorers
+        .filter((e) => e.teamId === p.teamId && e.status === 'alive')
+        .map((e, idx) => (idx === 0 ? this.activeDiscipline : inferDisciplineFromTool(e.tools[0]?.itemId ?? 'pencil')));
+      const synergy = evaluateSquadSynergy(squadDisciplines);
+      const customGearCap = computeCustomToolGearCap(0.08, this.activeCustomTool ?? undefined);
+
+      p.abilityCooldowns[0] = Math.max(
+        0.9,
+        (spec.baseCooldownSec - tierUpgrade.cooldownTrim) * (this.overchargeTimer > 0 ? 0.72 : 1),
+      );
       p.castTimer = 0.35;
-      const range = 29;
+
+      // Cross-discipline synergy combo evaluation
+      const combo =
+        this.comboWindowTimer > 0 ? matchScientificCombo(this.lastComboDiscipline, this.activeDiscipline) : null;
+      let comboDmgRatio = 0;
+      if (combo) {
+        comboDmgRatio = combo.damageBonusRatio;
+        p.shield = Math.min(p.maxShield, p.shield + combo.shieldBonus);
+        p.focus = Math.min(p.maxFocus, p.focus + combo.focusBonus);
+        this.speedBoostTimer = Math.max(this.speedBoostTimer, combo.speedBoostSec);
+        this.addInnovation(24);
+        p.knowledgePoints += 35;
+        this.activeComboBanner = {
+          id: nextUid('combo'),
+          textAr: `تآزر علمي: ${combo.nameAr}!`,
+          textEn: `Synergy: ${combo.nameEn}!`,
+          color: '#fbbf24',
+          ttl: 2.6,
+        };
+        this.setCallout(combo.nameAr, combo.nameEn, '#fbbf24');
+        this.lastComboDiscipline = null;
+        this.comboWindowTimer = 0;
+      } else {
+        this.lastComboDiscipline = this.activeDiscipline;
+        this.comboWindowTimer = 5.5;
+      }
+
+      const eventMod = evaluateWorldEventModifier(
+        getWorldEventById(this._activeWorldEventId),
+        this.activeDiscipline,
+      );
+      const range = spec.rangeMeters * envMods.rangeMultiplier * eventMod.rangeMult;
       let target: ExplorerState | null = null;
       let bestScore = Infinity;
       const fwdX = Math.sin(p.heading);
       const fwdZ = Math.cos(p.heading);
+      const coneDot = spec.mechanic === 'prism_pierce' ? 0.35 : 0.18;
       for (const e of this.explorers) {
         if (e.isPlayer || e.teamId === p.teamId || e.status !== 'alive' || e.skydiving) continue;
         const dx = e.x - p.x;
@@ -903,7 +1028,7 @@ export class MatchEngine {
         const dist = Math.hypot(dx, dz);
         if (dist > range) continue;
         const dot = (dx * fwdX + dz * fwdZ) / Math.max(0.1, dist);
-        const anglePenalty = dot > 0.2 ? 0 : 11;
+        const anglePenalty = dot > coneDot ? 0 : 12;
         const score = dist + anglePenalty;
         if (score < bestScore) {
           bestScore = score;
@@ -911,13 +1036,168 @@ export class MatchEngine {
         }
       }
 
-      // Cycle active resonance based on best equipped tool category or player's element
       const activeElement = this.getActiveResonance(p);
       const isCounter = target !== null && RESONANCE_META[activeElement].beats === target.resonance;
+      const overchargeMult = this.overchargeTimer > 0 ? 1.45 : 1.0;
+      const speedScalar =
+        spec.mechanic === 'kinetic_surge' ? 1 + Math.min(0.45, Math.hypot(p.vx, p.vz) * 0.045) : 1;
+      const baseDmg =
+        (18 + stats.knowledgePower * 0.45) *
+        overchargeMult *
+        speedScalar *
+        envMods.powerMultiplier *
+        eventMod.powerMult *
+        tierUpgrade.powerBonus *
+        (1 + synergy.synergyBonusRatio) *
+        (1 + customGearCap * 0.5) *
+        (1 + comboDmgRatio);
+      const finalDmg = Math.round(isCounter ? baseDmg * 1.55 : baseDmg);
 
-      const endX = target ? target.x : p.x + fwdX * 19;
+      // 1) Deployable Vector Barrier Dome (Math & Geometry)
+      if (spec.mechanic === 'vector_barrier') {
+        const bx = p.x + fwdX * 3.0;
+        const bz = p.z + fwdZ * 3.0;
+        const safeB = resolveWorldCollisions(bx, bz, 0.5, WORLD_HALF_SIZE - 4, p.y);
+        this.activeFieldZones.push({
+          id: nextUid('zone'),
+          kind: 'barrier',
+          ownerId: p.id,
+          teamId: p.teamId,
+          x: safeB.x,
+          y: p.y,
+          z: safeB.z,
+          radius: spec.radiusMeters,
+          color: discMeta.colorHex,
+          ttl: 7.0,
+          maxTtl: 7.0,
+        });
+        p.shield = Math.min(p.maxShield, p.shield + 28);
+        for (const m of this.explorers) {
+          if (!m.isPlayer && m.teamId === p.teamId && m.status === 'alive' && Math.hypot(m.x - safeB.x, m.z - safeB.z) <= spec.radiusMeters) {
+            m.shield = Math.min(m.maxShield, m.shield + 24);
+          }
+        }
+        this.setCallout('قبة متجهات هندسية لحماية الفريق!', 'Vector Barrier Dome anchored!', discMeta.colorHex);
+        playSfx(() => soundEngine.playShield());
+        return true;
+      }
+
+      // 2) Buffered Chemical Mist Zone (Safe Chemistry)
+      if (spec.mechanic === 'reaction_mist') {
+        const mx = target ? target.x : p.x + fwdX * 8.5;
+        const mz = target ? target.z : p.z + fwdZ * 8.5;
+        const safeM = resolveWorldCollisions(mx, mz, 0.5, WORLD_HALF_SIZE - 4, p.y);
+        this.activeFieldZones.push({
+          id: nextUid('zone'),
+          kind: 'mist',
+          ownerId: p.id,
+          teamId: p.teamId,
+          x: safeM.x,
+          y: p.y,
+          z: safeM.z,
+          radius: spec.radiusMeters,
+          color: discMeta.colorHex,
+          ttl: 5.5,
+          maxTtl: 5.5,
+        });
+        for (const z of this.activeFieldZones) {
+          if (z.kind === 'barrier' && z.teamId !== p.teamId && Math.hypot(z.x - safeM.x, z.z - safeM.z) <= spec.radiusMeters + z.radius) {
+            z.ttl = Math.min(z.ttl, 0.8);
+          }
+        }
+        if (target) this.applyEnergyHit(target, p, Math.round(finalDmg * 0.72), isCounter);
+        this.setCallout('سحابة تفاعل كيميائي آمنة!', 'Safe Reaction Mist deployed!', discMeta.colorHex);
+        playSfx(() => soundEngine.playPulse());
+        return true;
+      }
+
+      // 3) Biology Ecosystem Bloom (Team Focus Restore + Hazard Cleanse)
+      if (spec.mechanic === 'ecosystem_bloom') {
+        this.activeFieldZones.push({
+          id: nextUid('zone'),
+          kind: 'bloom',
+          ownerId: p.id,
+          teamId: p.teamId,
+          x: p.x,
+          y: p.y,
+          z: p.z,
+          radius: spec.radiusMeters,
+          color: discMeta.colorHex,
+          ttl: 6.0,
+          maxTtl: 6.0,
+        });
+        this.activeFieldZones = this.activeFieldZones.filter(
+          (z) => !(z.kind === 'mist' && z.teamId !== p.teamId && Math.hypot(z.x - p.x, z.z - p.z) <= spec.radiusMeters + 2),
+        );
+        p.focus = Math.min(p.maxFocus, p.focus + 24);
+        for (const m of this.explorers) {
+          if (!m.isPlayer && m.teamId === p.teamId && m.status === 'alive' && Math.hypot(m.x - p.x, m.z - p.z) <= spec.radiusMeters) {
+            m.focus = Math.min(m.maxFocus, m.focus + 24);
+          }
+        }
+        if (target) this.applyEnergyHit(target, p, Math.round(finalDmg * 0.65), isCounter);
+        this.setCallout('ازدهار حيوي يبدد السحب ويعيد التركيز!', 'Ecosystem Bloom restores team focus!', discMeta.colorHex);
+        playSfx(() => soundEngine.playHeal());
+        return true;
+      }
+
+      // 4) Magnetic Flux (Repels close rivals + pulls nearby crates!)
+      if (spec.mechanic === 'magnetic_flux') {
+        this.pulseFx.push({
+          id: nextUid('mag'),
+          kind: 'optics',
+          x: p.x,
+          y: p.y + 0.5,
+          z: p.z,
+          maxRadius: spec.radiusMeters,
+          color: discMeta.colorHex,
+          ttl: 0.72,
+          maxTtl: 0.72,
+        });
+        let pushedCount = 0;
+        for (const e of this.explorers) {
+          if (e.isPlayer || e.teamId === p.teamId || e.status !== 'alive' || e.skydiving) continue;
+          const d = Math.hypot(e.x - p.x, e.z - p.z);
+          if (d <= spec.radiusMeters) {
+            const nx = (e.x - p.x) / Math.max(0.2, d);
+            const nz = (e.z - p.z) / Math.max(0.2, d);
+            const repelled = resolveWorldCollisions(e.x + nx * 6.0, e.z + nz * 6.0, 0.55, WORLD_HALF_SIZE - 2, e.y);
+            e.x = repelled.x;
+            e.z = repelled.z;
+            this.applyEnergyHit(e, p, Math.round(finalDmg * 0.85), isCounter);
+            pushedCount++;
+          }
+        }
+        let pulledCrates = 0;
+        for (const l of this.loot) {
+          if (l.opened || l.falling) continue;
+          const d = Math.hypot(l.x - p.x, l.z - p.z);
+          if (d > 2.2 && d <= 15) {
+            l.x = l.x + (p.x - l.x) * 0.65;
+            l.z = l.z + (p.z - l.z) * 0.65;
+            pulledCrates++;
+            if (pulledCrates >= 4) break;
+          }
+        }
+        this.setCallout(
+          pushedCount > 0 ? `تنافر مغناطيسي! دفع ${pushedCount} وجذب ${pulledCrates} صناديق` : `جذب مغناطيسي سحب ${pulledCrates} أدوات!`,
+          pushedCount > 0 ? `Magnetic Repel! Pushed ${pushedCount}, pulled ${pulledCrates} crates` : `Magnetic Pull drew ${pulledCrates} crates!`,
+          discMeta.colorHex,
+        );
+        playSfx(() => soundEngine.playPulse());
+        return true;
+      }
+
+      // 5) Directed Beams: arc_chain, prism_pierce, kinetic_surge, cipher_disrupt
+      if (spec.mechanic === 'kinetic_surge') {
+        const dash = resolveWorldCollisions(p.x + fwdX * 2.4, p.z + fwdZ * 2.4, 0.55, WORLD_HALF_SIZE - 2, p.y);
+        p.x = dash.x;
+        p.z = dash.z;
+      }
+
+      const endX = target ? target.x : p.x + fwdX * Math.min(22, range * 0.7);
       const endY = target ? target.y + 1.25 : p.y + 1.25;
-      const endZ = target ? target.z : p.z + fwdZ * 19;
+      const endZ = target ? target.z : p.z + fwdZ * Math.min(22, range * 0.7);
 
       this.activeBeams.push({
         id: nextUid('beam'),
@@ -927,30 +1207,65 @@ export class MatchEngine {
         toX: endX,
         toY: endY,
         toZ: endZ,
-        color: isCounter ? '#fbbf24' : RESONANCE_META[activeElement].color,
-        ttl: isCounter ? 0.36 : 0.28,
-        maxTtl: isCounter ? 0.36 : 0.28,
+        color: isCounter ? '#fbbf24' : discMeta.colorHex,
+        ttl: isCounter ? 0.38 : 0.3,
+        maxTtl: isCounter ? 0.38 : 0.3,
       });
 
       if (target) {
-        const overchargeMult = this.overchargeTimer > 0 ? 1.45 : 1.0;
-        const baseDmg = (19 + stats.knowledgePower * 0.45) * overchargeMult;
-        const dmg = Math.round(isCounter ? baseDmg * 1.6 : baseDmg);
+        if (spec.mechanic === 'prism_pierce') {
+          target.revealTimer = 6.0;
+        } else if (spec.mechanic === 'cipher_disrupt') {
+          target.revealTimer = 7.0;
+          target.aiDuelCooldown += 2.2;
+          for (let s = 0; s < 4; s++) target.abilityCooldowns[s] += 1.6;
+        } else if (spec.mechanic === 'kinetic_surge') {
+          const d = Math.hypot(target.x - p.x, target.z - p.z);
+          const nx = (target.x - p.x) / Math.max(0.2, d);
+          const nz = (target.z - p.z) / Math.max(0.2, d);
+          const kb = resolveWorldCollisions(target.x + nx * 4.5, target.z + nz * 4.5, 0.55, WORLD_HALF_SIZE - 2, target.y);
+          target.x = kb.x;
+          target.z = kb.z;
+        } else if (spec.mechanic === 'arc_chain') {
+          target.shield = Math.max(0, target.shield - 10);
+          let chained = 0;
+          for (const sec of this.explorers) {
+            if (sec.id === target.id || sec.isPlayer || sec.teamId === p.teamId || sec.status !== 'alive' || sec.skydiving) continue;
+            if (Math.hypot(sec.x - target.x, sec.z - target.z) <= spec.radiusMeters) {
+              this.activeBeams.push({
+                id: nextUid('chain'),
+                fromX: target.x,
+                fromY: target.y + 1.25,
+                fromZ: target.z,
+                toX: sec.x,
+                toY: sec.y + 1.25,
+                toZ: sec.z,
+                color: '#eab308',
+                ttl: 0.3,
+                maxTtl: 0.3,
+              });
+              this.applyEnergyHit(sec, p, Math.round(finalDmg * 0.65), false);
+              chained++;
+              if (chained >= 2) break;
+            }
+          }
+        }
+
         if (isCounter) {
           this.countersTriggered += 1;
           this.addInnovation(28);
           p.knowledgePoints += 25;
           this.setCallout(
-            `تفوّق رنين ${RESONANCE_META[activeElement].nameAr}! ×1.6`,
-            `${RESONANCE_META[activeElement].nameEn} COUNTER! ×1.6`,
+            `تفوّق ${spec.titleAr}! ×1.55`,
+            `${spec.titleEn} COUNTER! ×1.55`,
             '#fbbf24',
           );
           playSfx(() => soundEngine.playCounter());
         } else {
-          this.addInnovation(10);
+          this.addInnovation(11);
           playSfx(() => soundEngine.playBeam());
         }
-        this.applyEnergyHit(target, p, dmg, isCounter);
+        this.applyEnergyHit(target, p, finalDmg, isCounter);
         p.knowledgePoints += 12;
       } else {
         playSfx(() => soundEngine.playBeam());
@@ -1084,6 +1399,86 @@ export class MatchEngine {
       RESONANCE_META[next].color,
     );
     return next;
+  }
+
+  public cycleActiveTool(step = 1): OwnedItem | null {
+    const p = this.getPlayer();
+    if (!p || p.tools.length === 0) return null;
+    this.activeToolIndex = ((this.activeToolIndex + step) % p.tools.length + p.tools.length) % p.tools.length;
+    const item = p.tools[this.activeToolIndex];
+    const disc = inferDisciplineFromTool(item.itemId);
+    this.setActiveDiscipline(disc);
+    const def = getCatalogItem(item.itemId);
+    const spec = getTacticalMechanic(disc);
+    this.setCallout(
+      `أداة: ${def?.nameAr ?? item.itemId} · ${spec.titleAr}`,
+      `Tool: ${def?.nameEn ?? item.itemId} · ${spec.titleEn}`,
+      DISCIPLINE_META[disc].colorHex,
+    );
+    return item;
+  }
+
+  public selectToolIndex(idx: number): void {
+    const p = this.getPlayer();
+    if (!p || p.tools.length === 0) return;
+    this.activeToolIndex = Math.max(0, Math.min(p.tools.length - 1, idx));
+    const item = p.tools[this.activeToolIndex];
+    this.setActiveDiscipline(inferDisciplineFromTool(item.itemId));
+  }
+
+  public setActiveDiscipline(disc: ScientificDiscipline): void {
+    this.activeDiscipline = disc;
+    const p = this.getPlayer();
+    if (p) {
+      p.resonance =
+        disc === 'electricity' || disc === 'mechanics' || disc === 'magnetism'
+          ? 'physics'
+          : disc === 'optics' || disc === 'math_geo'
+            ? 'optics'
+            : 'energy';
+    }
+    playSfx(() => soundEngine.playSwitch());
+  }
+
+  public triggerExploreSparring(): boolean {
+    const p = this.getPlayer();
+    if (!p || p.status !== 'alive') return false;
+    const bot = this.explorers.find((e) => !e.isPlayer && e.teamId !== p.teamId && e.status === 'alive');
+    if (!bot) return false;
+    if (this.phase === 'lobby' || this.phase === 'airship' || this.phase === 'skydiving') {
+      this.phase = 'playing';
+      p.skydiving = false;
+      p.parachuteOpen = false;
+    }
+    const pos = resolveWorldCollisions(
+      p.x + Math.sin(p.heading) * 9.0,
+      p.z + Math.cos(p.heading) * 9.0,
+      0.6,
+      WORLD_HALF_SIZE - 4,
+      p.y,
+    );
+    bot.x = pos.x;
+    bot.y = p.y;
+    bot.z = pos.z;
+    bot.focus = bot.maxFocus;
+    bot.shield = 60;
+    bot.aiGoal = 'engage';
+    bot.aiTargetX = p.x;
+    bot.aiTargetZ = p.z;
+    bot.aiDuelCooldown = 1.6;
+    this.sparringBotId = bot.id;
+    this.setCallout(
+      `تدريب قتال ذكي ضد ${bot.nameAr}! جرّب قدرات [1-4] والمراوغة [C]`,
+      `Smart Sparring vs ${bot.nameEn}! Test [1-4] & Dodge [C]`,
+      '#38bdf8',
+    );
+    this.pushEvent(
+      'duel',
+      `بدأت جولة تدريب علمية ذكية ضد ${bot.nameAr} — بدّل أدواتك بـ [Tab] لكشف التآزر!`,
+      `Smart Sparring started vs ${bot.nameEn} — press [Tab] to swap tools & trigger combos!`,
+      5,
+    );
+    return true;
   }
 
   public applyLabCalibration(success: boolean, element: ResonanceElement): void {
@@ -1269,7 +1664,11 @@ export class MatchEngine {
       return;
     }
 
-    let remaining = victim.shieldActiveTimer > 0 ? Math.round(rawAmount * 0.28) : rawAmount;
+    const coverMitigation = isNearBuildingCover(victim.x, victim.z, 2.8) ? 0.85 : 1.0;
+    let remaining =
+      victim.shieldActiveTimer > 0
+        ? Math.round(rawAmount * 0.28 * coverMitigation)
+        : Math.round(rawAmount * coverMitigation);
     if (victim.shield > 0) {
       const absorbed = Math.min(victim.shield, remaining);
       victim.shield -= absorbed;
@@ -1696,6 +2095,7 @@ export class MatchEngine {
     if (!p || !rival) return;
 
     if (playerWon) {
+      this.lastCombatReport = null;
       p.duelsWon += 1;
       p.knowledgePoints += Math.round(160 * this.xpMultiplier);
       p.focus = Math.min(p.maxFocus, p.focus + 30);
@@ -1710,6 +2110,16 @@ export class MatchEngine {
         5.5,
       );
     } else {
+      this.lastCombatReport = diagnoseCombatOutcome({
+        playerDiscipline: this.activeDiscipline,
+        rivalDiscipline: inferDisciplineFromTool(rival.tools[0]?.itemId ?? 'pencil'),
+        accuracy: 0.62,
+        weather: this.weather,
+        inWater: isInWater(p.x, p.z),
+        elevated: p.y >= 3.2,
+        overcharged: this.overchargeTimer > 0,
+        knowledgeProgress: this.knowledgeProgress,
+      });
       p.focus = Math.max(0, p.focus - 48);
       rival.duelsWon += 1;
       rival.knowledgePoints += 100;
@@ -1719,13 +2129,21 @@ export class MatchEngine {
       } else {
         this.pushEvent(
           'duel',
-          `تقدم ${rival.nameAr} في هذه الجولة! طوّر أدواتك وجرّب مجددًا.`,
-          `${rival.nameEn} edged ahead! Upgrade your tools and regroup.`,
+          `تقدم ${rival.nameAr} في هذه الجولة! راجع تحليل «رافق» للتفوّق عليه.`,
+          `${rival.nameEn} edged ahead! Review Rafeq's diagnosis to rematch.`,
           5,
         );
       }
     }
     this.checkMatchEnd();
+  }
+
+  public syncKnowledgeProfile(
+    progress: KnowledgeProgressMap,
+    customTool: CustomToolSpec | null,
+  ): void {
+    this.knowledgeProgress = progress;
+    this.activeCustomTool = customTool;
   }
 
   private eliminateOrDown(victim: ExplorerState, winner: ExplorerState): void {
@@ -2022,8 +2440,35 @@ export class MatchEngine {
       this.combatCallout.ttl -= dt;
       if (this.combatCallout.ttl <= 0) this.combatCallout = null;
     }
+    if (this.activeComboBanner) {
+      this.activeComboBanner.ttl -= dt;
+      if (this.activeComboBanner.ttl <= 0) this.activeComboBanner = null;
+    }
+    if (this.comboWindowTimer > 0) this.comboWindowTimer = Math.max(0, this.comboWindowTimer - dt);
+    if (this.speedBoostTimer > 0) this.speedBoostTimer = Math.max(0, this.speedBoostTimer - dt);
     if (this.overchargeTimer > 0) this.overchargeTimer = Math.max(0, this.overchargeTimer - dt);
     if (this.labCooldown > 0) this.labCooldown = Math.max(0, this.labCooldown - dt);
+
+    // Tick deployable scientific field zones (Barrier Dome, Chemistry Mist, Biology Bloom)
+    for (let i = this.activeFieldZones.length - 1; i >= 0; i--) {
+      const z = this.activeFieldZones[i];
+      z.ttl -= dt;
+      if (z.ttl <= 0) {
+        this.activeFieldZones.splice(i, 1);
+        continue;
+      }
+      for (const e of this.explorers) {
+        if (e.status !== 'alive' || e.skydiving) continue;
+        if (Math.hypot(e.x - z.x, e.z - z.z) > z.radius) continue;
+        if (z.kind === 'barrier' && e.teamId === z.teamId) {
+          e.shield = Math.min(e.maxShield, e.shield + 6 * dt);
+        } else if (z.kind === 'mist' && e.teamId !== z.teamId) {
+          e.shield = Math.max(0, e.shield - 11 * dt);
+        } else if (z.kind === 'bloom' && e.teamId === z.teamId) {
+          e.focus = Math.min(e.maxFocus, e.focus + 9 * dt);
+        }
+      }
+    }
 
     for (const e of this.explorers) {
       for (let s = 0; s < 4; s++) {
@@ -2348,18 +2793,21 @@ export class MatchEngine {
         this.recallTeamMember(e.teamId);
       }
 
-      // Bots occasionally fire real-time Logic Beams at close rivals!
-      if (this.phase === 'playing' && this.mode !== 'explore' && e.aiDuelCooldown <= 0) {
-        const rival = this.explorers.find(
-          (r) =>
-            r.id !== e.id &&
-            r.teamId !== e.teamId &&
-            r.status === 'alive' &&
-            !r.skydiving &&
-            Math.hypot(r.x - e.x, r.z - e.z) < 18,
-        );
-        if (rival) {
-          e.aiDuelCooldown = 2.9 + Math.random() * 2.2;
+      // Bots fire real-time Logic Beams at close rivals (or active Smart Sparring bot in Explore mode!)
+      const isSparring = this.mode === 'explore' && e.id === this.sparringBotId;
+      if (this.phase === 'playing' && (this.mode !== 'explore' || isSparring) && e.aiDuelCooldown <= 0) {
+        const rival = isSparring
+          ? this.getPlayer()
+          : this.explorers.find(
+              (r) =>
+                r.id !== e.id &&
+                r.teamId !== e.teamId &&
+                r.status === 'alive' &&
+                !r.skydiving &&
+                Math.hypot(r.x - e.x, r.z - e.z) < 18,
+            );
+        if (rival && Math.hypot(rival.x - e.x, rival.z - e.z) < 20) {
+          e.aiDuelCooldown = isSparring ? 3.2 : 2.9 + Math.random() * 2.2;
           e.castTimer = 0.28;
           this.activeBeams.push({
             id: nextUid('abeam'),
@@ -2373,8 +2821,15 @@ export class MatchEngine {
             ttl: 0.25,
             maxTtl: 0.25,
           });
-          const dmg = Math.round(9 + stats.knowledgePower * 0.22);
-          this.applyEnergyHit(rival, e, dmg);
+          const dmg = isSparring ? 7 : Math.round(9 + stats.knowledgePower * 0.22);
+          if (isSparring && rival.isPlayer && rival.focus - dmg < 18) {
+            rival.focus = rival.maxFocus;
+            rival.shield = 50;
+            this.sparringBotId = null;
+            this.setCallout('انتهت جولة التدريب — أحسنت! جرب ساحة المواجهات.', 'Sparring round complete — great practice!', '#10b981');
+          } else {
+            this.applyEnergyHit(rival, e, dmg);
+          }
         }
       }
 
@@ -2578,6 +3033,18 @@ export class MatchEngine {
       gemsEarned,
       distanceMeters: Math.round(this.distanceTraveled),
     };
+    if (!victory && !this.lastCombatReport) {
+      this.lastCombatReport = diagnoseCombatOutcome({
+        playerDiscipline: this.activeDiscipline,
+        rivalDiscipline: 'optics',
+        accuracy: 0.65,
+        weather: this.weather,
+        inWater: isInWater(p.x, p.z),
+        elevated: p.y >= 3.2,
+        overcharged: this.overchargeTimer > 0,
+        knowledgeProgress: this.knowledgeProgress,
+      });
+    }
     playSfx(() => soundEngine.playVictory());
     this.onMatchEndCallback?.(this.summary);
   }
@@ -2647,6 +3114,126 @@ export class MatchEngine {
       overchargeTimer: this.overchargeTimer,
       labCooldown: this.labCooldown,
       canCraftItemId: this.getCraftableItemId(),
+      activeToolIndex: this.activeToolIndex,
+      activeDiscipline: this.activeDiscipline,
+      tacticalMechanic: getTacticalMechanic(this.activeDiscipline),
+      activeFieldZones: this.activeFieldZones.map((z) => ({ ...z })),
+      activeComboBanner: this.activeComboBanner ? { ...this.activeComboBanner } : null,
+      sparringActive: Boolean(this.sparringBotId),
+      environmentInfo: (() => {
+        const base = evaluateEnvironmentModifiers({
+          x: p.x,
+          z: p.z,
+          y: p.y,
+          weather: this.weather,
+          discipline: this.activeDiscipline,
+        });
+        const evMod = evaluateWorldEventModifier(
+          getWorldEventById(this._activeWorldEventId),
+          this.activeDiscipline,
+        );
+        const tagsAr = evMod.powerMult !== 1 ? [...base.tagsAr, evMod.tagAr] : base.tagsAr;
+        const tagsEn = evMod.powerMult !== 1 ? [...base.tagsEn, evMod.tagEn] : base.tagsEn;
+        return {
+          ...base,
+          powerMultiplier: Number((base.powerMultiplier * evMod.powerMult).toFixed(2)),
+          rangeMultiplier: Number((base.rangeMultiplier * evMod.rangeMult).toFixed(2)),
+          tagsAr,
+          tagsEn,
+          summaryAr: tagsAr.length > 0 ? tagsAr.join(' · ') : base.summaryAr,
+          summaryEn: tagsEn.length > 0 ? tagsEn.join(' · ') : base.summaryEn,
+        };
+      })(),
+      squadSynergy: evaluateSquadSynergy(
+        this.explorers
+          .filter((e) => e.teamId === p.teamId && e.status === 'alive')
+          .map((e, idx) => (idx === 0 ? this.activeDiscipline : inferDisciplineFromTool(e.tools[0]?.itemId ?? 'pencil'))),
+      ),
+      abilityTier: getAbilityTierUpgrade(this.activeDiscipline, this.knowledgeProgress),
+      lastCombatReport: this.lastCombatReport,
     };
+  }
+
+  /**
+   * Connects verified action-learning competition answers directly to live 3D combat energy.
+   * Zero shield/overcharge granted when shieldDelta <= 0.
+   */
+  public applyCompetitionBoost(shieldDelta: number, damageMultiplier: number): void {
+    const p = this.getPlayer();
+    if (!p || shieldDelta <= 0) return;
+    p.shield = Math.min(p.maxShield, p.shield + shieldDelta);
+    p.focus = Math.min(p.maxFocus, p.focus + Math.round(shieldDelta * 0.4));
+    this.innovationGauge = Math.min(100, this.innovationGauge + 18);
+    if (damageMultiplier >= 1.2) {
+      this.overchargeTimer = Math.max(this.overchargeTimer, 8);
+    }
+    this.setCallout(
+      `⚡ شحن المنافسة +${shieldDelta} درع`,
+      `⚡ Competition Charge +${shieldDelta} Shield`,
+      '#2dd4bf',
+    );
+  }
+
+  private _activeWorldEventId = 'prism_aurora';
+  private _inventionCooldownUntil = 0;
+
+  public getActiveWorldEventId(): string {
+    return this._activeWorldEventId;
+  }
+
+  public setWorldEvent(eventId: string): void {
+    this._activeWorldEventId = eventId;
+  }
+
+  public getInventionCooldownRemaining(): number {
+    return Math.max(0, Number(((this._inventionCooldownUntil - Date.now()) / 1000).toFixed(1)));
+  }
+
+  /**
+   * Deploys a discovered scientific invention directly inside live 3D gameplay
+   * with real focus cost, bounded cooldown, and tactical field effects.
+   */
+  public deployInventionEffect(recipeId: string): {
+    ok: boolean;
+    effect?: ActiveInventionEffect;
+    reason?: 'not_found' | 'cooldown' | 'low_focus' | 'inactive';
+  } {
+    const p = this.getPlayer();
+    if (!p || p.status !== 'alive' || this.phase !== 'playing') {
+      return { ok: false, reason: 'inactive' };
+    }
+    const effect = getInventionDeployEffect(recipeId);
+    if (!effect) return { ok: false, reason: 'not_found' };
+    if (Date.now() < this._inventionCooldownUntil) return { ok: false, reason: 'cooldown' };
+    if (p.focus < effect.focusCost) return { ok: false, reason: 'low_focus' };
+
+    p.focus = Math.max(0, p.focus - effect.focusCost);
+    p.shield = Math.min(p.maxShield, p.shield + effect.shieldRestore);
+    p.focus = Math.min(p.maxFocus, p.focus + effect.focusRestore);
+    this.speedBoostTimer = Math.max(this.speedBoostTimer, effect.speedBoostSec);
+    this.innovationGauge = Math.min(100, this.innovationGauge + 14);
+    this._inventionCooldownUntil = Date.now() + effect.cooldownSec * 1000;
+
+    // Gentle non-violent kinetic spacing / scan pulse against nearby rivals
+    for (const e of this.explorers) {
+      if (e.isPlayer || e.teamId === p.teamId || e.status !== 'alive') continue;
+      const dist = Math.hypot(e.x - p.x, e.z - p.z);
+      if (dist <= effect.radiusMeters && dist > 0.1) {
+        const push = Math.min(2.2, (effect.radiusMeters - dist) * 0.35);
+        const safe = resolveWorldCollisions(
+          e.x + ((e.x - p.x) / dist) * push,
+          e.z + ((e.z - p.z) / dist) * push,
+          0.55,
+          WORLD_HALF_SIZE - 4,
+          e.y,
+        );
+        e.x = safe.x;
+        e.z = safe.z;
+      }
+    }
+
+    this.setCallout(effect.calloutAr, effect.calloutEn, `#${effect.colorHex.toString(16).padStart(6, '0')}`);
+    playSfx(() => soundEngine.playShield());
+    return { ok: true, effect };
   }
 }

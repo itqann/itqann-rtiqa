@@ -43,33 +43,35 @@ export function buildSculptedMountain(
     let z = pos.getZ(i);
     const normH = THREE.MathUtils.clamp((y + height * 0.5) / height, 0, 1);
 
-    // Sculpt natural rocky ridges & non-conical slopes
+    // Sculpt broader organic multi-ridge slopes & softer summits
     const ang = Math.atan2(z, x);
-    const ridge1 = Math.sin(ang * 3.0 + seed * 1.7) * 0.16;
-    const ridge2 = Math.cos(ang * 5.0 - seed * 2.3) * 0.09;
-    const strata = Math.sin(normH * 9.0 + seed) * 0.04;
-    const radialScale = 1 + (ridge1 + ridge2 + strata) * (1 - normH * 0.55);
+    const ridge1 = Math.sin(ang * 3.0 + seed * 1.7) * 0.18;
+    const ridge2 = Math.cos(ang * 5.0 - seed * 2.3) * 0.11;
+    const ridge3 = Math.sin(ang * 2.0 + normH * 3.0 + seed) * 0.08;
+    const strata = Math.sin(normH * 8.0 + seed) * 0.04;
+    const shoulder = Math.pow(1 - normH, 0.72) * 0.16;
+    const radialScale = 1 + shoulder + (ridge1 + ridge2 + ridge3 + strata) * (1 - normH * 0.48);
 
     x *= radialScale;
     z *= radialScale;
     // Slight summit offset so mountains never look like sharp symmetric pyramids
-    x += normH * normH * Math.sin(seed * 3.1) * radius * 0.14;
-    z += normH * normH * Math.cos(seed * 2.4) * radius * 0.12;
-    // Softly round off the peak
-    if (normH > 0.88) {
-      y -= (normH - 0.88) * height * 0.35;
+    x += normH * normH * Math.sin(seed * 3.1) * radius * 0.16;
+    z += normH * normH * Math.cos(seed * 2.4) * radius * 0.13;
+    // Gently broaden/round off peak so silhouette feels like eroded natural peaks
+    if (normH > 0.78) {
+      y -= (normH - 0.78) * height * 0.42;
     }
 
     pos.setXYZ(i, x, y, z);
 
-    // Elevation vertex color gradient: foothill sage -> granite cliff -> snowy peak
-    const snowNoise = Math.sin(ang * 4.0 + seed) * 0.07;
-    if (normH + snowNoise > 0.68) {
-      col.setHex(0xeef3f7);
-    } else if (normH > 0.36) {
-      col.setHex(0x647480).lerp(new THREE.Color(0x8a959c), (normH - 0.36) / 0.34);
+    // Elevation vertex color gradient: foothill olive -> weathered slate rock -> muted misty cap
+    const snowNoise = Math.sin(ang * 4.0 + seed) * 0.08;
+    if (normH + snowNoise > 0.74) {
+      col.setHex(0xcbd5e1).lerp(new THREE.Color(0xe2e8f0), Math.min(1, (normH - 0.74) * 3.2));
+    } else if (normH > 0.34) {
+      col.setHex(0x52636d).lerp(new THREE.Color(0x748591), (normH - 0.34) / 0.4);
     } else {
-      col.setHex(0x466348).lerp(new THREE.Color(0x647480), normH / 0.36);
+      col.setHex(0x3f5d47).lerp(new THREE.Color(0x52636d), normH / 0.34);
     }
     colors[i * 3] = col.r;
     colors[i * 3 + 1] = col.g;
@@ -378,12 +380,16 @@ export function buildJetAirplane(): THREE.Group {
   fuselage.castShadow = true;
   g.add(fuselage);
 
-  // Accent stripe along fuselage
-  const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.94, 0.94, 7.6, 16, 1, true), tealMat);
-  stripe.rotation.x = Math.PI / 2;
-  stripe.scale.set(1, 1, 0.25);
-  stripe.position.y = -0.1;
-  g.add(stripe);
+  // Snug fitted fuselage livery bands (eliminates flattened ribbon seam)
+  for (const bz of [-2.4, 2.2]) {
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.935, 0.935, 0.82, 20, 1, true), tealMat);
+    band.rotation.x = Math.PI / 2;
+    band.position.set(0, 0, bz);
+    g.add(band);
+  }
+  const dorsalFairing = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.24, 5.2), tealMat);
+  dorsalFairing.position.set(0, 0.9, -1.6);
+  g.add(dorsalFairing);
 
   // Cockpit visor glass
   const cockpit = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.45, 1.45), glassMat);

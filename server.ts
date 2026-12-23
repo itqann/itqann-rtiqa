@@ -20,6 +20,13 @@ import {
   RobotBehaviorId,
   simulateRobotArenaMatch,
 } from './src/core/advancedAiSystems';
+import {
+  ALL_DISCIPLINES,
+  canChallengePlayer,
+  evaluateScientificExchange,
+  extractTemporaryLootDrop,
+  ScientificDiscipline,
+} from './src/core/scientificCombatEngine';
 
 const PORT = Number(process.env.PORT || 3000);
 const isProd = process.env.NODE_ENV === 'production';
@@ -141,19 +148,21 @@ function createRoom(hostId: string, isPublic: boolean, mode: MatchMode, mapId: M
 
 function tryProcessMatchmaking(): void {
   if (matchmakingQueue.size === 0) return;
-  const groups = new Map<string, Array<{ playerId: string; ws: WebSocket; mode: MatchMode; mapId: MapId; jacketColor: string; queuedAt: number }>>();
-  for (const entry of matchmakingQueue.values()) {
-    const key = `${entry.mode}:${entry.mapId}`;
-    const arr = groups.get(key) ?? [];
-    arr.push(entry);
-    groups.set(key, arr);
-  }
   const now = Date.now();
-  for (const entries of groups.values()) {
-    const readyByCount = entries.length >= 2;
-    const readyByWait = entries.some((e) => now - e.queuedAt >= 6000);
-    if (!readyByCount && !readyByWait) continue;
-
+  // Group strictly by mode:mapId:ageBracket first to keep peers of similar age/level together
+  const bracketGroups = new Map<string, Array<{ playerId: string; ws: WebSocket; mode: MatchMode; mapId: MapId; jacketColor: string; queuedAt: number }>>();
+  for (const entry of matchmakingQueue.values()) {
+    const acc = store.accounts[entry.playerId];
+    const age = acc?.ageBracket ?? 'teen';
+    const key = `${entry.mode}:${entry.mapId}:${age}`;
+    const arr = bracketGroups.get(key) ?? [];
+    arr.push(entry);
+    bracketGroups.set(key, arr);
+  }
+  for (const entries of bracketGroups.values()) {
+    if (entries.length < 2) continue;
+    // Sort by rating so close skill levels match together first
+    entries.sort((a, b) => (store.accounts[a.playerId]?.rating ?? 1000) - (store.accounts[b.playerId]?.rating ?? 1000));
     const batch = entries.slice(0, 8);
     const first = batch[0];
     const room = createRoom(first.playerId, true, first.mode, first.mapId);
@@ -161,7 +170,37 @@ function tryProcessMatchmaking(): void {
       matchmakingQueue.delete(item.playerId);
       const acc = store.accounts[item.playerId];
       if (!acc) continue;
-      room.addHumanPlayer(acc.id, acc.displayName, item.jacketColor, item.ws);
+      room.addHumanPlayer(acc.id, acc.displayName, item.jacketColor, item.ws, {
+        ageBracket: acc.ageBracket,
+        rating: acc.rating,
+      });
+      room.sendTo(acc.id, { type: 'matchmaking:matched', roomCode: room.code });
+    }
+    room.startMatch(true);
+  }
+
+  // Fallback after 6s wait: group remaining queue by mode:mapId (with server fairness equalization)
+  const fallbackGroups = new Map<string, Array<{ playerId: string; ws: WebSocket; mode: MatchMode; mapId: MapId; jacketColor: string; queuedAt: number }>>();
+  for (const entry of matchmakingQueue.values()) {
+    const key = `${entry.mode}:${entry.mapId}`;
+    const arr = fallbackGroups.get(key) ?? [];
+    arr.push(entry);
+    fallbackGroups.set(key, arr);
+  }
+  for (const entries of fallbackGroups.values()) {
+    const readyByWait = entries.some((e) => now - e.queuedAt >= 6000);
+    if (!readyByWait && entries.length < 2) continue;
+    const batch = entries.slice(0, 8);
+    const first = batch[0];
+    const room = createRoom(first.playerId, true, first.mode, first.mapId);
+    for (const item of batch) {
+      matchmakingQueue.delete(item.playerId);
+      const acc = store.accounts[item.playerId];
+      if (!acc) continue;
+      room.addHumanPlayer(acc.id, acc.displayName, item.jacketColor, item.ws, {
+        ageBracket: acc.ageBracket,
+        rating: acc.rating,
+      });
       room.sendTo(acc.id, { type: 'matchmaking:matched', roomCode: room.code });
     }
     room.startMatch(true);
@@ -560,6 +599,69 @@ async function createServer() {
       opponentName: rival.robotName,
       newRating: Math.max(850, (myEntry?.rating ?? 1000) + (myEntry ? 0 : match.ratingDelta)),
       result: match,
+    });
+  });
+
+  app.post('/api/v1/duels/scientific-exchange', (req: Request, res: Response) => {
+    const acc = getAuthAccount(req);
+    if (!acc) {
+      res.status(401).json({ error: 'unauthorized' });
+      return;
+    }
+    const body = req.body ?? {};
+    const validDiscipline = (v: unknown): ScientificDiscipline =>
+      typeof v === 'string' && (ALL_DISCIPLINES as readonly string[]).includes(v)
+        ? (v as ScientificDiscipline)
+        : 'optics';
+    const discipline = validDiscipline(body.discipline);
+    const rivalDiscipline = validDiscipline(body.rivalDiscipline);
+    const x = Number.isFinite(Number(body.x)) ? Number(body.x) : 0;
+    const z = Number.isFinite(Number(body.z)) ? Number(body.z) : 0;
+    const rivalLevel = Math.max(1, Math.min(20, Math.floor(Number(body.rivalLevel) || 2)));
+    const myLevel = Math.max(1, Math.floor(Math.sqrt(Math.max(0, acc.seasonXp) / 120)) + 1);
+
+    const check = canChallengePlayer(
+      { id: acc.id, level: myLevel, ageBracket: acc.ageBracket, x, z },
+      { id: 'rival-academy', level: rivalLevel, ageBracket: acc.ageBracket, x, z },
+    );
+    if (!check.allowed) {
+      res.status(403).json({ error: check.reason || 'duel_not_allowed' });
+      return;
+    }
+
+    const result = evaluateScientificExchange({
+      discipline,
+      rivalDiscipline,
+      accuracy: Math.max(0, Math.min(1, Number(body.accuracy) || 0)),
+      responseTimeSec: Math.max(1, Math.min(60, Number(body.responseTimeSec) || 12)),
+      gearBonusRatio: Math.max(0, Math.min(0.2, Number(body.gearBonusRatio) || 0)),
+      rivalAccuracy: Math.max(0.25, Math.min(0.92, Number(body.rivalAccuracy) || 0.62)),
+      isTemporaryBorrowedTool: Boolean(body.isTemporaryBorrowedTool),
+    });
+
+    const temporaryLoot = result.won
+      ? extractTemporaryLootDrop(
+          [
+            {
+              itemId: `temp-cell-${discipline}`,
+              kind: 'consumable',
+              labelAr: 'خلية تركيز مؤقتة (من حقيبة المنافس)',
+              labelEn: 'Temp Focus Cell (from rival pack)',
+            },
+          ],
+          1,
+        )
+      : [];
+
+    acc.seasonXp += result.masteryXpGain;
+    if (result.won) acc.duelsWon += 1;
+    persistence.scheduleSave();
+
+    res.json({
+      ok: true,
+      equalized: check.equalizeLevels,
+      result,
+      temporaryLoot,
     });
   });
 
@@ -982,7 +1084,10 @@ async function createServer() {
         const isPublic = Boolean(msg.isPublic ?? true);
         const room = createRoom(playerId, isPublic, mode, mapId);
         currentRoomCode = room.code;
-        room.addHumanPlayer(playerId, acc.displayName, String(msg.jacketColor || '#1f6f7e'), ws);
+        room.addHumanPlayer(playerId, acc.displayName, String(msg.jacketColor || '#1f6f7e'), ws, {
+          ageBracket: acc.ageBracket,
+          rating: acc.rating,
+        });
         if (isPublic) {
           persistence.pushWorldFeed({
             kind: 'room',
@@ -1005,7 +1110,10 @@ async function createServer() {
         if (!targetRoom) {
           targetRoom = createRoom(playerId, true, 'explore', mapId);
           currentRoomCode = targetRoom.code;
-          targetRoom.addHumanPlayer(playerId, acc.displayName, jacketColor, ws);
+          targetRoom.addHumanPlayer(playerId, acc.displayName, jacketColor, ws, {
+            ageBracket: acc.ageBracket,
+            rating: acc.rating,
+          });
           targetRoom.startMatch(true);
           persistence.pushWorldFeed({
             kind: 'room',
@@ -1016,7 +1124,10 @@ async function createServer() {
           persistence.scheduleSave();
         } else {
           currentRoomCode = targetRoom.code;
-          targetRoom.addHumanPlayer(playerId, acc.displayName, jacketColor, ws);
+          targetRoom.addHumanPlayer(playerId, acc.displayName, jacketColor, ws, {
+            ageBracket: acc.ageBracket,
+            rating: acc.rating,
+          });
         }
         return;
       }
@@ -1034,7 +1145,10 @@ async function createServer() {
         }
         detachFromRoom(true);
         currentRoomCode = code;
-        room.addHumanPlayer(playerId, acc.displayName, String(msg.jacketColor || '#2f7a57'), ws);
+        room.addHumanPlayer(playerId, acc.displayName, String(msg.jacketColor || '#2f7a57'), ws, {
+          ageBracket: acc.ageBracket,
+          rating: acc.rating,
+        });
         return;
       }
 
@@ -1065,14 +1179,19 @@ async function createServer() {
           room.broadcastRoomState();
         }
       } else if (type === 'room:start' && room.hostId === playerId) {
-        room.startMatch(true);
+        room.startMatch(msg.fillWithBots !== false);
       } else if (type === 'player:state') {
         room.handleMove(playerId, Number(msg.x), Number(msg.y), Number(msg.z), Number(msg.heading), String(msg.resonance || ''));
       } else if (type === 'loot:pickup') {
         const res = room.handleLootPickup(playerId, String(msg.lootId || ''));
         ws.send(JSON.stringify({ type: 'loot:result', lootId: msg.lootId, ...res }));
       } else if (type === 'ability:cast') {
-        const res = room.handleAbilityCast(playerId, Number(msg.slot) || 1, msg.targetId ? String(msg.targetId) : undefined);
+        const res = room.handleAbilityCast(
+          playerId,
+          Number(msg.slot) || 1,
+          msg.targetId ? String(msg.targetId) : undefined,
+          msg.discipline ? String(msg.discipline) : undefined,
+        );
         ws.send(JSON.stringify({ type: 'ability:result', ...res }));
       } else if (type === 'duel:request') {
         const duel = room.createServerDuel(playerId, msg.defenderId ? String(msg.defenderId) : undefined);

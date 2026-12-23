@@ -14,6 +14,14 @@ import { MatchEngine, RESONANCE_META, WorldLoot } from '../core/matchEngine';
 import { GraphicsQuality, PlayerHomeState, TimeMode } from '../core/profileStore';
 import { MYSTERY_ZONES } from '../core/progressionSystems';
 import { CITY_INCIDENTS_SEED, getNpcDestinationForTime } from '../core/advancedAiSystems';
+import { ScientificDiscipline, WORLD_LAB_STATIONS } from '../core/scientificCombatEngine';
+import {
+  evaluateRigState,
+  getAllInWorldRigs,
+  InWorldRigDef,
+  InWorldRigState,
+} from '../core/inWorldSimulationEngine';
+import { batchStaticMeshesByMaterial } from './staticBatching';
 import {
   animateExplorerRig,
   createCitizenRig,
@@ -215,12 +223,38 @@ export class RtiqaWorldEngine {
   private readonly relicMeshes = new Map<string, THREE.Group>();
   private readonly mysteryMeshes = new Map<string, THREE.Group>();
   private readonly incidentBeacons = new Map<string, THREE.Group>();
+  private readonly districtBeacons: { crystal: THREE.Mesh; ring: THREE.Mesh; baseY: number; phase: number }[] = [];
+  private readonly physicsRigs = new Map<
+    string,
+    {
+      def: InWorldRigDef;
+      state: InWorldRigState;
+      group: THREE.Group;
+      pivot: THREE.Object3D;
+      indicatorMat: THREE.MeshStandardMaterial;
+      beamOut?: THREE.Mesh;
+      beamOutPivot?: THREE.Group;
+      ring?: THREE.Mesh;
+    }
+  >();
+  private readonly deployPulses: {
+    mesh: THREE.Mesh;
+    age: number;
+    maxAge: number;
+    maxScale: number;
+  }[] = [];
+  private lastCameraPhase = '';
   private readonly solarPanels: THREE.Mesh[] = [];
   private lighthouseBeamPivot: THREE.Group | null = null;
   private droneDoctrineRing: THREE.Mesh | null = null;
   private readonly vehiclePaintMats: THREE.MeshStandardMaterial[] = [];
   private discoveredMysteriesSet = new Set<string>();
   public onDiscoverMystery?: (mysteryId: string) => void;
+  private readonly fxBeamGeo = new THREE.CylinderGeometry(0.11, 0.16, 1, 6);
+  private readonly fxSphereGeo = new THREE.SphereGeometry(1, 14, 10);
+  private readonly fxPulseRingGeo = new THREE.RingGeometry(0.82, 1.0, 28);
+  private readonly fxDomeGeo = new THREE.IcosahedronGeometry(1, 1);
+  private readonly fxZoneRingGeo = new THREE.RingGeometry(0.88, 1.0, 30);
 
   private cameraYaw = 0;
   private cameraPitch = 0.4;
@@ -243,6 +277,20 @@ export class RtiqaWorldEngine {
   private snapshotTimer = 0;
   private frameId = 0;
   private disposed = false;
+  private pageHidden = false;
+  private readonly loadStartMs = performance.now();
+  private loadTimeMs = 0;
+  private frameCounter = 0;
+  private fpsSampleStart = performance.now();
+  private currentFps = 0;
+  private batchInfo = { sourceMeshes: 0, mergedMeshes: 0 };
+  private readonly labStations: { id: string; discipline: ScientificDiscipline; x: number; z: number; group: THREE.Group; orb: THREE.Mesh; ring: THREE.Mesh }[] = [];
+  private aimArcMesh: THREE.Mesh | null = null;
+  private dodgeTimer = 0;
+  private dodgeCooldown = 0;
+  private dodgeDirX = 0;
+  private dodgeDirZ = 0;
+  public onOpenLabStation?: (discipline: ScientificDiscipline) => void;
 
   constructor(
     container: HTMLElement,
@@ -304,6 +352,9 @@ export class RtiqaWorldEngine {
     this.buildMysteryShrines();
     this.buildCityIncidentBeacons();
     this.buildHarborLighthouse();
+    this.buildWorldLabStations();
+    this.buildDistrictBeaconCrystals();
+    this.buildInWorldPhysicsRigs();
     this.buildNatureAndStreetlamps();
     this.buildCityCitizens();
     this.buildVehicles();
@@ -325,6 +376,78 @@ export class RtiqaWorldEngine {
     this.droneDoctrineRing = halo;
     this.companionDrone.add(halo);
     this.scene.add(this.companionDrone);
+    this.buildAimArc();
+
+    // Batch ALL static world geometry by material & shadow flags (zero visual loss!)
+    const skipStaticBatch = new Set<THREE.Object3D>([
+      this.remoteGroup,
+      this.companionDrone,
+      this.skyshipGroup,
+      this.lobbyPedestal,
+      this.fxGroup,
+      this.zoneWall,
+      this.zoneRing,
+      this.nextZoneRing,
+      this.waterMesh,
+      this.cloudsGroup,
+      this.pierGroup,
+      this.homeShowcaseGroup,
+      this.trainGroup,
+      this.pingGroup,
+      this.rainPoints,
+      this.windStreaks,
+      this.stars,
+      this.sunOrb,
+      this.moonOrb,
+      this.ambientMotes,
+      this.fountainDrops,
+      ...this.vehicles.map((v) => v.group),
+      ...this.citizens.map((c) => c.rig.root),
+      ...Array.from(this.npcRigs.values()).map((n) => n.rig.root),
+      ...this.animatedDoors.map((d) => d.leftPivot),
+      ...this.animatedDoors.map((d) => d.rightPivot),
+      ...this.solarPanels,
+      ...this.turbineRotors,
+      ...this.recallRings,
+      ...Array.from(this.incidentBeacons.values()).flatMap((g) =>
+        [g.getObjectByName('inc-orb'), g.getObjectByName('inc-beam')].filter(
+          (o): o is THREE.Object3D => Boolean(o),
+        ),
+      ),
+      ...Array.from(this.mysteryMeshes.values()).flatMap((g) =>
+        [
+          g.getObjectByName('mystery-crystal'),
+          g.getObjectByName('mystery-ring'),
+          g.getObjectByName('mystery-beam'),
+        ].filter((o): o is THREE.Object3D => Boolean(o)),
+      ),
+      ...Array.from(this.relicMeshes.values()).flatMap((g) =>
+        [g.getObjectByName('relic-crystal')].filter((o): o is THREE.Object3D => Boolean(o)),
+      ),
+      ...this.labStations.flatMap((l) => [l.orb, l.ring]),
+    ]);
+    if (this.observatoryDome) skipStaticBatch.add(this.observatoryDome);
+    if (this.holoGlobe) skipStaticBatch.add(this.holoGlobe);
+    if (this.lighthouseBeamPivot) skipStaticBatch.add(this.lighthouseBeamPivot);
+    if (this.lighthouseBeam) skipStaticBatch.add(this.lighthouseBeam);
+    if (this.cruisingJet) skipStaticBatch.add(this.cruisingJet);
+    if (this.aimArcMesh) skipStaticBatch.add(this.aimArcMesh);
+    if (this.waterfallHandle?.mistPoints) skipStaticBatch.add(this.waterfallHandle.mistPoints);
+
+    const dynamicMaterials = new Set<THREE.Material>([
+      this.outerGroundMat,
+      this.cityLawnMat,
+      this.bankMat,
+      ...this.buildingWindowMats,
+      ...this.towerBeacons,
+      ...this.trafficSignals.flatMap((s) => [s.greenMat, s.amberMat, s.redMat]),
+    ]);
+    if (this.homeFloorMat) dynamicMaterials.add(this.homeFloorMat);
+    if (this.waterfallHandle?.waterMat) dynamicMaterials.add(this.waterfallHandle.waterMat);
+
+    const batched = batchStaticMeshesByMaterial(this.scene, skipStaticBatch, dynamicMaterials);
+    this.batchInfo = { sourceMeshes: batched.sourceMeshes, mergedMeshes: batched.mergedMeshes };
+    this.scene.add(batched.group);
 
     this.applyMapTheme(this.match.mapId);
     this.syncExplorers();
@@ -339,13 +462,17 @@ export class RtiqaWorldEngine {
     window.addEventListener('pointerup', this.handlePointerUp);
     window.addEventListener('pointercancel', this.handlePointerUp);
     this.renderer.domElement.addEventListener('wheel', this.handleWheel, { passive: true });
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
     }
 
+    this.loadTimeMs = Math.round(performance.now() - this.loadStartMs);
     this.snapLobbyCamera();
     this.clock.start();
+    this.fpsSampleStart = performance.now();
+    this.frameCounter = 0;
     this.tick();
   }
 
@@ -436,6 +563,106 @@ export class RtiqaWorldEngine {
 
   public setWeatherMode(mode: WeatherMode): void {
     this.match.setWeatherMode(mode);
+  }
+
+  /**
+   * Shifts district beacon crystals and subtle hemisphere tint to reflect the
+   * active symmetrical world event with zero extra draw calls.
+   */
+  public applyWorldEventVisuals(beaconHex: number, skyTintHex?: number): void {
+    for (const db of this.districtBeacons) {
+      const mat = db.crystal.material as THREE.MeshStandardMaterial;
+      mat.color.setHex(beaconHex);
+      mat.emissive.setHex(beaconHex);
+      const rMat = db.ring.material as THREE.MeshBasicMaterial;
+      rMat.color.setHex(beaconHex);
+    }
+    if (skyTintHex && this.hemiLight) {
+      this.hemiLight.color.setHex(skyTintHex).lerp(new THREE.Color(0xeef6fb), 0.55);
+    }
+  }
+
+  /**
+   * Adjusts a live 3D physics rig directly in the world (mirror angle, Ohm resistance,
+   * or fulcrum force) and updates its 3D beam, glow, coil ring, or tilt immediately.
+   */
+  public updateInWorldRig(rigId: string, rawValue: number): InWorldRigState | null {
+    const entry = this.physicsRigs.get(rigId);
+    if (!entry) return null;
+    const next = evaluateRigState(entry.def, rawValue);
+    entry.state = next;
+    entry.indicatorMat.color.setHex(next.colorHex);
+    entry.indicatorMat.emissive.setHex(next.colorHex);
+    entry.indicatorMat.emissiveIntensity = next.calibrated ? 1.25 : next.overloaded ? 1.35 : 0.7;
+
+    if (entry.def.kind === 'mirror_bench') {
+      const deltaRad = ((next.value - entry.def.targetVal) * Math.PI) / 180;
+      entry.pivot.rotation.y = deltaRad * 0.65;
+      if (entry.beamOutPivot) {
+        entry.beamOutPivot.rotation.y = -deltaRad * 1.2;
+      }
+      if (entry.beamOut) {
+        const bMat = entry.beamOut.material as THREE.MeshBasicMaterial;
+        bMat.color.setHex(next.calibrated ? 0x10b981 : 0x38bdf8);
+      }
+    } else if (entry.def.kind === 'ohm_pylon') {
+      if (entry.ring) {
+        const rMat = entry.ring.material as THREE.MeshBasicMaterial;
+        rMat.color.setHex(next.colorHex);
+        const s = next.overloaded ? 1.22 : next.calibrated ? 1.05 : 0.9;
+        entry.ring.scale.setScalar(s);
+      }
+    } else if (entry.def.kind === 'lever_seesaw') {
+      entry.pivot.rotation.z = next.tiltRad;
+    }
+
+    return next;
+  }
+
+  public getNearbyInWorldRig(maxDist = 10): { def: InWorldRigDef; state: InWorldRigState } | null {
+    const p = this.match.getPlayer();
+    if (!p || this.match.phase !== 'playing') return null;
+    let best: { def: InWorldRigDef; state: InWorldRigState } | null = null;
+    let bestD = maxDist;
+    for (const entry of this.physicsRigs.values()) {
+      const d = Math.hypot(p.x - entry.def.x, p.z - entry.def.z);
+      if (d < bestD) {
+        bestD = d;
+        best = { def: entry.def, state: entry.state };
+      }
+    }
+    return best;
+  }
+
+  public getAllInWorldRigStates(): { def: InWorldRigDef; state: InWorldRigState }[] {
+    return Array.from(this.physicsRigs.values()).map((e) => ({ def: e.def, state: e.state }));
+  }
+
+  /**
+   * Spawns a crisp expanding ground pulse around the player when deploying an
+   * active scientific invention in combat (reuses shared fxPulseRingGeo).
+   */
+  public spawnInventionDeployFx(colorHex: number, radiusMeters: number): void {
+    const p = this.match.getPlayer();
+    if (!p) return;
+    const mat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(this.fxPulseRingGeo, mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(p.x, Math.max(0.18, p.y + 0.18), p.z);
+    mesh.scale.set(0.6, 0.6, 1);
+    this.scene.add(mesh);
+    this.deployPulses.push({
+      mesh,
+      age: 0,
+      maxAge: 0.95,
+      maxScale: Math.max(2.5, radiusMeters),
+    });
   }
 
   public setMapId(mapId: MapId): void {
@@ -568,6 +795,29 @@ export class RtiqaWorldEngine {
     this.callbacks.onSnapshot(this.activeVehicleId);
   }
 
+  public cycleActiveTool(step = 1): void {
+    this.match.cycleActiveTool(step);
+    this.syncExplorers(0.016);
+    this.callbacks.onSnapshot(this.activeVehicleId);
+  }
+
+  public selectToolIndex(idx: number): void {
+    this.match.selectToolIndex(idx);
+    this.syncExplorers(0.016);
+    this.callbacks.onSnapshot(this.activeVehicleId);
+  }
+
+  public setActiveDiscipline(disc: ScientificDiscipline): void {
+    this.match.setActiveDiscipline(disc);
+    this.callbacks.onSnapshot(this.activeVehicleId);
+  }
+
+  public triggerExploreSparring(): void {
+    this.match.triggerExploreSparring();
+    this.syncExplorers(0.016);
+    this.callbacks.onSnapshot(this.activeVehicleId);
+  }
+
   public toggleCarry(): void {
     this.match.toggleCarryTeammate();
     this.callbacks.onSnapshot(this.activeVehicleId);
@@ -672,7 +922,7 @@ export class RtiqaWorldEngine {
     this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.camera.near = 5;
     this.sunLight.shadow.camera.far = 260;
-    const d = 88;
+    const d = 62;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
@@ -711,6 +961,11 @@ export class RtiqaWorldEngine {
       const dist = 62 + (i % 4) * 32;
       cluster.position.set(Math.cos(ang) * dist, 56 + (i % 3) * 8, Math.sin(ang) * dist);
       this.cloudsGroup.add(cluster);
+    }
+    const mergedClouds = batchStaticMeshesByMaterial(this.cloudsGroup, new Set(), undefined, this.cloudsGroup);
+    if (mergedClouds.mergedMeshes > 0) {
+      this.cloudsGroup.clear();
+      this.cloudsGroup.add(mergedClouds.group);
     }
     this.scene.add(this.cloudsGroup);
 
@@ -1380,12 +1635,14 @@ export class RtiqaWorldEngine {
       const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.6, 2.8, 2.8), deskMat);
       shelf.position.set(b.halfW - 0.85, 1.4, 0.2);
       shelfGroup.add(shelf);
-      const bCols = [0x0ea5e9, 0xf59e0b, 0x10b981, 0xbe123c];
+      const bMats = [0x0ea5e9, 0xf59e0b, 0x10b981, 0xbe123c].map(
+        (col) => new THREE.MeshStandardMaterial({ color: col, roughness: 0.65 }),
+      );
       for (let r = 0; r < 3; r++) {
         for (let bi = 0; bi < 4; bi++) {
           const bk = new THREE.Mesh(
             new THREE.BoxGeometry(0.32, 0.44, 0.45),
-            new THREE.MeshStandardMaterial({ color: bCols[(r + bi) % bCols.length], roughness: 0.65 }),
+            bMats[(r + bi) % bMats.length],
           );
           bk.position.set(b.halfW - 0.96, 0.72 + r * 0.74, -0.55 + bi * 0.5);
           shelfGroup.add(bk);
@@ -2245,6 +2502,10 @@ export class RtiqaWorldEngine {
     );
     pantograph.position.set(0, 2.62, 0);
     this.trainGroup.add(headlamp, pantograph);
+    const mergedTrain = batchStaticMeshesByMaterial(this.trainGroup, new Set(), undefined, this.trainGroup);
+    if (mergedTrain.mergedMeshes > 0) {
+      this.trainGroup.add(mergedTrain.group);
+    }
     group.add(this.trainGroup);
 
     // 5. Autonomous Interactive NPCs (Scholars, Mentors, Archaeologists, Attendants)
@@ -2534,6 +2795,7 @@ export class RtiqaWorldEngine {
           depthWrite: false,
         }),
       );
+      beam.name = 'mystery-beam';
       beam.position.y = 8.2;
       g.add(beam);
 
@@ -2661,6 +2923,294 @@ export class RtiqaWorldEngine {
     this.scene.add(g);
   }
 
+  private buildWorldLabStations(): void {
+    const baseMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.35, metalness: 0.75 });
+    for (const st of WORLD_LAB_STATIONS) {
+      const grp = new THREE.Group();
+      grp.position.set(st.x, 0, st.z);
+      const col = new THREE.Color(st.colorHex);
+
+      const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.35, 0.85, 8), baseMat);
+      pedestal.position.y = 0.42;
+      pedestal.castShadow = true;
+      pedestal.receiveShadow = true;
+      grp.add(pedestal);
+
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(1.25, 0.07, 8, 28),
+        new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.8 }),
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 0.14;
+      grp.add(ring);
+
+      const orb = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.42, 0),
+        new THREE.MeshStandardMaterial({
+          color: col,
+          emissive: col,
+          emissiveIntensity: 0.7,
+          roughness: 0.2,
+          metalness: 0.5,
+        }),
+      );
+      orb.position.y = 1.65;
+      grp.add(orb);
+
+      const beam = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.18, 0.42, 2.8, 10, 1, true),
+        new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.14, side: THREE.DoubleSide, depthWrite: false }),
+      );
+      beam.position.y = 2.2;
+      grp.add(beam);
+
+      this.labStations.push({ id: st.id, discipline: st.discipline, x: st.x, z: st.z, group: grp, orb, ring });
+      this.scene.add(grp);
+    }
+  }
+
+  /**
+   * Adds lightweight shared-geometry floating Knowledge District Beacon Crystals
+   * above the city's primary educational landmarks for spatial wayfinding from
+   * street level and during airship/parachute descent.
+   */
+  private buildDistrictBeaconCrystals(): void {
+    const landmarkColors: Record<string, number> = {
+      'academy-main': 0x14b8a6,
+      'lib-main': 0xfbbf24,
+      'lab-hangar': 0x38bdf8,
+      'energy-core': 0xa78bfa,
+      'player-home': 0x4ade80,
+    };
+    const crystalGeo = new THREE.OctahedronGeometry(0.95, 0);
+    const ringGeo = new THREE.TorusGeometry(1.55, 0.1, 8, 28);
+    let idx = 0;
+    for (const b of CITY_BUILDINGS) {
+      const hex = landmarkColors[b.id];
+      if (!hex) continue;
+      const baseY = b.height + 2.6;
+      const crystalMat = new THREE.MeshStandardMaterial({
+        color: hex,
+        emissive: hex,
+        emissiveIntensity: 0.72,
+        roughness: 0.18,
+        metalness: 0.55,
+      });
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: hex,
+        transparent: true,
+        opacity: 0.65,
+      });
+      const crystal = new THREE.Mesh(crystalGeo, crystalMat);
+      crystal.position.set(b.x, baseY, b.z);
+      crystal.scale.set(0.85, 1.35, 0.85);
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.set(b.x, b.height + 0.55, b.z);
+      this.scene.add(crystal, ring);
+      this.districtBeacons.push({ crystal, ring, baseY, phase: idx * 1.35 });
+      idx++;
+    }
+  }
+
+  /**
+   * Builds live, interactive 3D scientific simulation rigs directly inside the
+   * Academy plaza so players watch beams bend, Ohm coils pulse, and torque
+   * levers tilt in real time as they adjust physical parameters.
+   */
+  private buildInWorldPhysicsRigs(): void {
+    const pedestalGeo = new THREE.CylinderGeometry(1.05, 1.25, 0.45, 12);
+    const steelMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.38,
+      metalness: 0.7,
+    });
+    const copperMat = new THREE.MeshStandardMaterial({
+      color: 0xd97706,
+      roughness: 0.3,
+      metalness: 0.85,
+    });
+    const mirrorGlassMat = new THREE.MeshStandardMaterial({
+      color: 0xe0f2fe,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.35,
+      roughness: 0.08,
+      metalness: 0.95,
+    });
+    const groundRingGeo = new THREE.RingGeometry(1.55, 1.78, 32);
+
+    for (const def of getAllInWorldRigs()) {
+      const state = evaluateRigState(def, def.defaultVal);
+      const group = new THREE.Group();
+      group.name = `physics-rig-${def.id}`;
+      group.position.set(def.x, 0, def.z);
+
+      const indicatorMat = new THREE.MeshStandardMaterial({
+        color: state.colorHex,
+        emissive: state.colorHex,
+        emissiveIntensity: state.calibrated ? 1.25 : 0.72,
+        roughness: 0.2,
+        metalness: 0.4,
+      });
+
+      const base = new THREE.Mesh(pedestalGeo, steelMat);
+      base.position.y = 0.22;
+      base.castShadow = true;
+      base.receiveShadow = true;
+      group.add(base);
+
+      const groundRing = new THREE.Mesh(
+        groundRingGeo,
+        new THREE.MeshBasicMaterial({
+          color: def.discipline === 'optics' ? 0x38bdf8 : def.discipline === 'electricity' ? 0xfacc15 : 0xfb923c,
+          transparent: true,
+          opacity: 0.55,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      groundRing.rotation.x = -Math.PI / 2;
+      groundRing.position.y = 0.04;
+      group.add(groundRing);
+
+      const pivot = new THREE.Group();
+      let beamOut: THREE.Mesh | undefined;
+      let beamOutPivot: THREE.Group | undefined;
+      let ring: THREE.Mesh | undefined;
+
+      if (def.kind === 'mirror_bench') {
+        pivot.position.set(0, 1.35, 0);
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(1.35, 1.2, 0.14), steelMat);
+        const glass = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.04, 0.17), mirrorGlassMat);
+        pivot.add(frame, glass);
+        group.add(pivot);
+
+        const beamIn = new THREE.Mesh(
+          new THREE.BoxGeometry(0.08, 0.08, 2.2),
+          new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.9 }),
+        );
+        beamIn.position.set(-0.9, 1.35, 0.85);
+        beamIn.rotation.y = -0.68;
+        group.add(beamIn);
+
+        beamOutPivot = new THREE.Group();
+        beamOutPivot.position.set(0, 1.35, 0);
+        beamOut = new THREE.Mesh(
+          new THREE.BoxGeometry(0.09, 0.09, 2.5),
+          new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.9 }),
+        );
+        beamOut.position.set(0.95, 0, 0.85);
+        beamOut.rotation.y = 0.68;
+        beamOutPivot.add(beamOut);
+        group.add(beamOutPivot);
+
+        const sensor = new THREE.Mesh(new THREE.SphereGeometry(0.28, 16, 12), indicatorMat);
+        sensor.position.set(1.75, 1.35, 1.55);
+        const sensorPost = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, 1.35, 8), steelMat);
+        sensorPost.position.set(1.75, 0.67, 1.55);
+        group.add(sensor, sensorPost);
+      } else if (def.kind === 'ohm_pylon') {
+        const core = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 2.15, 12), steelMat);
+        core.position.y = 1.4;
+        core.castShadow = true;
+        group.add(core);
+
+        for (let i = 0; i < 3; i++) {
+          const coil = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.09, 8, 20), copperMat);
+          coil.rotation.x = Math.PI / 2;
+          coil.position.y = 0.95 + i * 0.48;
+          group.add(coil);
+        }
+
+        ring = new THREE.Mesh(
+          new THREE.TorusGeometry(0.95, 0.07, 10, 28),
+          new THREE.MeshBasicMaterial({ color: state.colorHex, transparent: true, opacity: 0.82 }),
+        );
+        ring.rotation.x = Math.PI / 2;
+        ring.position.y = 2.0;
+        group.add(ring);
+
+        const orb = new THREE.Mesh(new THREE.SphereGeometry(0.36, 16, 12), indicatorMat);
+        orb.position.y = 2.75;
+        pivot.add(orb);
+        group.add(pivot);
+      } else {
+        // lever_seesaw
+        const fulcrum = new THREE.Mesh(new THREE.ConeGeometry(0.55, 1.1, 4), steelMat);
+        fulcrum.position.y = 0.92;
+        fulcrum.rotation.y = Math.PI / 4;
+        fulcrum.castShadow = true;
+        group.add(fulcrum);
+
+        pivot.position.set(0, 1.45, 0);
+        const plank = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.18, 0.52), steelMat);
+        plank.castShadow = true;
+        pivot.add(plank);
+
+        const leftMass = new THREE.Mesh(
+          new THREE.BoxGeometry(0.65, 0.65, 0.65),
+          new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.35, metalness: 0.5 }),
+        );
+        leftMass.position.set(-1.75, 0.42, 0);
+        const rightMass = new THREE.Mesh(
+          new THREE.BoxGeometry(0.58, 0.58, 0.58),
+          new THREE.MeshStandardMaterial({ color: 0x14b8a6, roughness: 0.35, metalness: 0.5 }),
+        );
+        rightMass.position.set(1.75, 0.38, 0);
+        pivot.add(leftMass, rightMass);
+        pivot.rotation.z = state.tiltRad;
+        group.add(pivot);
+
+        const indicator = new THREE.Mesh(new THREE.OctahedronGeometry(0.26, 0), indicatorMat);
+        indicator.position.y = 2.45;
+        group.add(indicator);
+      }
+
+      this.scene.add(group);
+      this.physicsRigs.set(def.id, { def, state, group, pivot, indicatorMat, beamOut, beamOutPivot, ring });
+      this.updateInWorldRig(def.id, def.defaultVal);
+    }
+  }
+
+  private buildAimArc(): void {
+    const geo = new THREE.RingGeometry(0.85, 2.6, 20, 1, -Math.PI * 0.22, Math.PI * 0.44);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.42,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const arc = new THREE.Mesh(geo, mat);
+    arc.rotation.x = -Math.PI / 2;
+    arc.position.y = 0.08;
+    arc.visible = false;
+    this.aimArcMesh = arc;
+    this.scene.add(arc);
+  }
+
+  public performDodge(): boolean {
+    if (this.dodgeCooldown > 0 || this.match.phase !== 'playing') return false;
+    const p = this.match.getPlayer();
+    if (!p || p.status !== 'alive' || p.inVehicleId) return false;
+    this.dodgeDirX = Math.sin(p.heading);
+    this.dodgeDirZ = Math.cos(p.heading);
+    this.dodgeTimer = 0.26;
+    this.dodgeCooldown = 1.35;
+    this.cameraTrauma = Math.min(0.45, this.cameraTrauma + 0.18);
+    soundEngine.playPulse();
+    return true;
+  }
+
+  public getNearestLabStation(maxDist = 4.6): (typeof WORLD_LAB_STATIONS)[number] | null {
+    const p = this.match.getPlayer();
+    if (!p) return null;
+    for (const st of WORLD_LAB_STATIONS) {
+      if (Math.hypot(p.x - st.x, p.z - st.z) <= maxDist) return st;
+    }
+    return null;
+  }
+
   private buildNatureAndStreetlamps(): void {
     const trunkMat = new THREE.MeshStandardMaterial({
       color: 0x6f4f32,
@@ -2669,12 +3219,7 @@ export class RtiqaWorldEngine {
       bumpScale: 0.08,
       roughness: 0.94,
     });
-    const foliageMats = [
-      new THREE.MeshStandardMaterial({ color: 0x2f6838, roughness: 0.9 }),
-      new THREE.MeshStandardMaterial({ color: 0x3e7d44, roughness: 0.88 }),
-      new THREE.MeshStandardMaterial({ color: 0x52944c, roughness: 0.92 }),
-      new THREE.MeshStandardMaterial({ color: 0x45753d, roughness: 0.9 }),
-    ];
+    const foliageMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
     const treePositions: [number, number][] = [
       [-34, 34.5], [-46, 35], [-24, 46], [-47, 46], [-26, 38], [-52, 36],
       [-15, 19.6], [15, 19.6], [-15, 34.5], [15, 34.5], [-28, 4], [28, 4],
@@ -2682,38 +3227,57 @@ export class RtiqaWorldEngine {
       [10, 62], [-10, 62], [38, 60], [-38, 60], [62, 60], [-62, 60],
       [-64, 18], [64, 18], [-44, -60], [44, -60],
     ];
+    const offsets: [number, number, number, number][] = [
+      [0, 3.3, 0, 1.48],
+      [0.82, 2.95, 0.42, 1.02],
+      [-0.75, 3.05, -0.35, 1.08],
+      [0.15, 4.15, -0.25, 1.04],
+      [-0.35, 2.85, 0.72, 0.88],
+    ];
+    const paletteHex = [0x2f6838, 0x3e7d44, 0x52944c, 0x45753d];
+
+    // InstancedMesh trees: 28 trunks + 140 crown clusters -> ONLY 2 draw calls instead of 168!
+    const trunkInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.18, 0.36, 2.8, 10), trunkMat, treePositions.length);
+    trunkInst.castShadow = true;
+    const crownInst = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1.0, 1), foliageMat, treePositions.length * offsets.length);
+    crownInst.castShadow = true;
+
+    const dummy = new THREE.Object3D();
+    const c = new THREE.Color();
+    let ci = 0;
     for (let i = 0; i < treePositions.length; i++) {
       const [x, z] = treePositions[i];
-      const g = new THREE.Group();
-      g.position.set(x, 0, z);
       const s = 0.85 + (i % 4) * 0.16;
-      g.scale.setScalar(s);
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.36, 2.8, 10), trunkMat);
-      trunk.position.y = 1.4;
-      trunk.castShadow = true;
-      g.add(trunk);
-      // Multi-tiered natural crown clusters instead of lollipop spheres
-      const offsets: [number, number, number, number][] = [
-        [0, 3.3, 0, 1.48],
-        [0.82, 2.95, 0.42, 1.02],
-        [-0.75, 3.05, -0.35, 1.08],
-        [0.15, 4.15, -0.25, 1.04],
-        [-0.35, 2.85, 0.72, 0.88],
-      ];
-      offsets.forEach(([ox, oy, oz, rad], idx) => {
-        const cluster = new THREE.Mesh(
-          new THREE.DodecahedronGeometry(rad, 1),
-          foliageMats[(i + idx) % foliageMats.length],
-        );
-        cluster.position.set(ox, oy, oz);
-        cluster.scale.set(1.12, 0.86, 1.08);
-        cluster.rotation.y = (i + idx) * 0.9;
-        cluster.castShadow = true;
-        g.add(cluster);
-      });
-      this.scene.add(g);
-    }
+      dummy.position.set(x, 1.4 * s, z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(s);
+      dummy.updateMatrix();
+      trunkInst.setMatrixAt(i, dummy.matrix);
 
+      offsets.forEach(([ox, oy, oz, rad], idx) => {
+        dummy.position.set(x + ox * s, oy * s, z + oz * s);
+        dummy.rotation.set(0, (i + idx) * 0.9, 0);
+        dummy.scale.set(rad * s * 1.12, rad * s * 0.86, rad * s * 1.08);
+        dummy.updateMatrix();
+        crownInst.setMatrixAt(ci, dummy.matrix);
+        c.setHex(paletteHex[(i + idx) % paletteHex.length]);
+        crownInst.setColorAt(ci, c);
+        ci += 1;
+      });
+    }
+    trunkInst.instanceMatrix.needsUpdate = true;
+    crownInst.instanceMatrix.needsUpdate = true;
+    if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true;
+    trunkInst.computeBoundingSphere();
+    crownInst.computeBoundingSphere();
+    this.scene.add(trunkInst, crownInst);
+
+    // InstancedMesh streetlamps -> 2 draw calls instead of 32!
+    const lampSpots: [number, number][] = [];
+    for (let x = -54; x <= 54; x += 18) {
+      if (Math.abs(x) < 10) continue;
+      for (const z of [21.8, -16.8]) lampSpots.push([x, z]);
+    }
     const lampPostMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.4, metalness: 0.7 });
     const lampBulbMat = new THREE.MeshStandardMaterial({
       color: 0xfef3c7,
@@ -2723,18 +3287,25 @@ export class RtiqaWorldEngine {
     });
     this.lampBulbMats.push(lampBulbMat);
 
-    for (let x = -54; x <= 54; x += 18) {
-      if (Math.abs(x) < 10) continue; // Keep central bridge & Academy sightline unobstructed
-      for (const z of [21.8, -16.8]) {
-        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 5.2, 8), lampPostMat);
-        post.position.set(x, 2.6, z);
-        post.castShadow = true;
-        this.scene.add(post);
-        const head = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.22, 0.45), lampBulbMat);
-        head.position.set(x, 5.25, z);
-        this.scene.add(head);
-      }
-    }
+    const postInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.1, 0.14, 5.2, 8), lampPostMat, lampSpots.length);
+    postInst.castShadow = true;
+    const headInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.75, 0.22, 0.45), lampBulbMat, lampSpots.length);
+    lampSpots.forEach(([x, z], i) => {
+      dummy.position.set(x, 2.6, z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.setScalar(1);
+      dummy.updateMatrix();
+      postInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(x, 5.25, z);
+      dummy.updateMatrix();
+      headInst.setMatrixAt(i, dummy.matrix);
+    });
+    postInst.instanceMatrix.needsUpdate = true;
+    headInst.instanceMatrix.needsUpdate = true;
+    postInst.computeBoundingSphere();
+    headInst.computeBoundingSphere();
+    this.scene.add(postInst, headInst);
   }
 
   private buildCityCitizens(): void {
@@ -2967,6 +3538,16 @@ export class RtiqaWorldEngine {
       this.scene.add(g);
 
       this.vehicles.push({ path: { ...p }, group: g, headlightMat, x, z, heading, occupied: false });
+    }
+    const dynVehicleMats = new Set<THREE.Material>([
+      ...this.vehiclePaintMats,
+      ...this.vehicles.map((v) => v.headlightMat),
+    ]);
+    for (const v of this.vehicles) {
+      const mergedVeh = batchStaticMeshesByMaterial(v.group, new Set(), dynVehicleMats, v.group);
+      if (mergedVeh.mergedMeshes > 0) {
+        v.group.add(mergedVeh.group);
+      }
     }
   }
 
@@ -3370,7 +3951,10 @@ export class RtiqaWorldEngine {
         this.explorerRigs.set(e.id, rig);
       }
 
-      const bestToolId = e.tools.length > 0 ? e.tools[e.tools.length - 1].itemId : 'pencil';
+      const toolIdx = e.isPlayer
+        ? Math.max(0, Math.min(e.tools.length - 1, this.match.activeToolIndex))
+        : Math.max(0, e.tools.length - 1);
+      const bestToolId = e.tools.length > 0 ? e.tools[toolIdx].itemId : 'pencil';
 
       if (e.status === 'eliminated' || (this.match.phase === 'airship' && !isLobby)) {
         rig.root.visible = false;
@@ -3424,6 +4008,13 @@ export class RtiqaWorldEngine {
         continue;
       }
 
+      const camDist = Math.hypot(e.x - this.camera.position.x, e.z - this.camera.position.z);
+      const maxExplorerVis = e.teamId === p.teamId ? 40 : 32;
+      if (!e.isPlayer && camDist > maxExplorerVis) {
+        rig.root.visible = false;
+        continue;
+      }
+
       rig.root.visible = !e.inVehicleId;
       const yPos = e.isPlayer ? this.playerY : e.y;
       const swimSink = e.swimming && !e.skydiving ? -0.58 : 0;
@@ -3461,6 +4052,8 @@ export class RtiqaWorldEngine {
   }
 
   private syncLoot(): void {
+    const camX = this.camera.position.x;
+    const camZ = this.camera.position.z;
     for (const l of this.match.loot) {
       let obj = this.lootMeshes.get(l.id);
       if (!obj && !l.opened) {
@@ -3469,8 +4062,9 @@ export class RtiqaWorldEngine {
         this.lootMeshes.set(l.id, obj);
       }
       if (obj) {
-        obj.visible = !l.opened;
-        if (!l.opened) {
+        const inLod = l.falling || Math.hypot(l.x - camX, l.z - camZ) < 40;
+        obj.visible = !l.opened && inLod;
+        if (obj.visible) {
           obj.position.set(l.x, l.y, l.z);
           const chute = obj.getObjectByName('airdrop-chute');
           if (chute) chute.visible = !!l.falling;
@@ -3487,7 +4081,6 @@ export class RtiqaWorldEngine {
   private syncCombatFx(): void {
     while (this.fxGroup.children.length > 0) {
       const ch = this.fxGroup.children[0] as THREE.Mesh;
-      ch.geometry?.dispose();
       if (ch.material) {
         if (Array.isArray(ch.material)) ch.material.forEach((m) => m.dispose());
         else ch.material.dispose();
@@ -3495,32 +4088,29 @@ export class RtiqaWorldEngine {
       this.fxGroup.remove(ch);
     }
 
-    // Active scientific Logic Beams
+    // Active scientific Logic Beams (pooled unit cylinder geometry)
     for (const b of this.match.activeBeams) {
       const start = new THREE.Vector3(b.fromX, b.fromY, b.fromZ);
       const end = new THREE.Vector3(b.toX, b.toY, b.toZ);
       const dir = end.clone().sub(start);
       const len = Math.max(0.2, dir.length());
-      const geo = new THREE.CylinderGeometry(0.11, 0.16, len, 6);
       const mat = new THREE.MeshBasicMaterial({
         color: b.color,
         transparent: true,
         opacity: Math.max(0.15, b.ttl / b.maxTtl),
       });
-      const mesh = new THREE.Mesh(geo, mat);
+      const mesh = new THREE.Mesh(this.fxBeamGeo, mat);
+      mesh.scale.set(1, len, 1);
       mesh.position.copy(start).addScaledVector(dir, 0.5);
       mesh.quaternion.setFromUnitVectors(_upAxis, dir.normalize());
       this.fxGroup.add(mesh);
     }
 
-    // Expanding pulse rings (optics flash, drone overdrive, shield burst, recall)
+    // Expanding pulse rings (pooled sphere & ring geometries)
     for (const fx of this.match.pulseFx) {
       const prog = 1 - fx.ttl / fx.maxTtl;
       const r = Math.max(0.4, fx.maxRadius * prog);
-      const geo =
-        fx.kind === 'shield'
-          ? new THREE.SphereGeometry(r, 14, 10)
-          : new THREE.RingGeometry(Math.max(0.1, r - 0.35), r, 28);
+      const isShield = fx.kind === 'shield';
       const mat = new THREE.MeshBasicMaterial({
         color: fx.color,
         transparent: true,
@@ -3528,10 +4118,57 @@ export class RtiqaWorldEngine {
         side: THREE.DoubleSide,
         depthWrite: false,
       });
-      const mesh = new THREE.Mesh(geo, mat);
+      const mesh = new THREE.Mesh(isShield ? this.fxSphereGeo : this.fxPulseRingGeo, mat);
+      mesh.scale.set(r, r, isShield ? r : 1);
       mesh.position.set(fx.x, fx.y, fx.z);
-      if (fx.kind !== 'shield') mesh.rotation.x = -Math.PI / 2;
+      if (!isShield) mesh.rotation.x = -Math.PI / 2;
       this.fxGroup.add(mesh);
+    }
+
+    // Deployable Scientific Field Zones (pooled dome, ring, and orb geometries)
+    for (const z of this.match.activeFieldZones) {
+      const fade = Math.min(1, Math.max(0.25, z.ttl / Math.max(1, z.maxTtl)));
+      if (z.kind === 'barrier') {
+        const domeMat = new THREE.MeshBasicMaterial({
+          color: z.color,
+          wireframe: true,
+          transparent: true,
+          opacity: 0.42 * fade,
+        });
+        const dome = new THREE.Mesh(this.fxDomeGeo, domeMat);
+        dome.scale.setScalar(z.radius * 0.62);
+        dome.position.set(z.x, z.y + z.radius * 0.25, z.z);
+        dome.rotation.y = this.elapsed * 0.35;
+        this.fxGroup.add(dome);
+      } else {
+        const zoneMat = new THREE.MeshBasicMaterial({
+          color: z.color,
+          transparent: true,
+          opacity: 0.55 * fade,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        const ring = new THREE.Mesh(this.fxZoneRingGeo, zoneMat);
+        ring.scale.set(z.radius, z.radius, 1);
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.set(z.x, z.y + 0.14, z.z);
+        this.fxGroup.add(ring);
+
+        for (let b = 0; b < 3; b++) {
+          const ang = this.elapsed * (z.kind === 'mist' ? 1.4 : 0.9) + b * ((Math.PI * 2) / 3);
+          const orb = new THREE.Mesh(
+            this.fxSphereGeo,
+            new THREE.MeshBasicMaterial({ color: z.color, transparent: true, opacity: 0.65 * fade }),
+          );
+          orb.scale.setScalar(z.kind === 'mist' ? 0.32 : 0.22);
+          orb.position.set(
+            z.x + Math.cos(ang) * (z.radius * 0.52),
+            z.y + 0.7 + Math.abs(Math.sin(this.elapsed * 2.2 + b)) * 1.1,
+            z.z + Math.sin(ang) * (z.radius * 0.52),
+          );
+          this.fxGroup.add(orb);
+        }
+      }
     }
 
     // 3D Team Ping Beacon
@@ -3612,10 +4249,10 @@ export class RtiqaWorldEngine {
     (this.scene.background as THREE.Color).copy(_skyColor);
     fog.color.copy(_skyColor);
 
-    const rainDim = this.match.weather === 'rain' ? 0.72 : 1.0;
-    this.sunLight.intensity = (0.32 + dayFactor * 1.65) * rainDim;
-    this.hemiLight.intensity = 0.34 + dayFactor * 0.65;
-    this.rimLight.intensity = 0.25 + (1 - dayFactor) * 0.35;
+    const rainDim = this.match.weather === 'rain' ? 0.85 : 1.0;
+    this.sunLight.intensity = (0.45 + dayFactor * 1.55) * rainDim;
+    this.hemiLight.intensity = 0.55 + dayFactor * 0.48;
+    this.rimLight.intensity = 0.45 + (1 - dayFactor) * 0.45;
 
     const nightGlow = THREE.MathUtils.clamp(1 - dayFactor * 1.25, 0, 1);
     for (const m of this.buildingWindowMats) m.emissiveIntensity = nightGlow * 1.05;
@@ -3694,6 +4331,9 @@ export class RtiqaWorldEngine {
         v.group.position.set(v.x, v.path.kind === 'boat' ? 0.05 : 0, v.z);
         v.group.rotation.y = v.heading;
       }
+      v.group.visible =
+        p?.inVehicleId === v.path.id ||
+        Math.hypot(v.x - this.camera.position.x, v.z - this.camera.position.z) < 54;
     }
   }
 
@@ -3770,7 +4410,8 @@ export class RtiqaWorldEngine {
       this.cruisingJet.rotation.z = -0.14;
     }
 
-    // Sidewalk wandering citizens / students
+    // Sidewalk wandering citizens / students with Distance LOD culling
+    const camPos = this.camera.position;
     for (let i = 0; i < this.citizens.length; i++) {
       const c = this.citizens[i];
       c.pos += c.dir * c.speed * dt;
@@ -3783,6 +4424,11 @@ export class RtiqaWorldEngine {
       }
       const cx = c.axis === 'x' ? c.pos : c.fixedCoord;
       const cz = c.axis === 'z' ? c.pos : c.fixedCoord;
+      if (Math.hypot(cx - camPos.x, cz - camPos.z) > 20) {
+        c.rig.root.visible = false;
+        continue;
+      }
+      c.rig.root.visible = true;
       c.rig.root.position.set(cx, c.fixedCoord === 4.0 ? 0.08 : 0.14, cz);
       c.rig.model.rotation.y = c.axis === 'x' ? (c.dir === 1 ? Math.PI / 2 : -Math.PI / 2) : c.dir === 1 ? 0 : Math.PI;
       animateExplorerRig(c.rig, this.elapsed + i * 0.65, dt, {
@@ -3851,6 +4497,40 @@ export class RtiqaWorldEngine {
         orb.position.y = 2.85 + Math.sin(this.elapsed * 2.6) * 0.22;
       }
     }
+    for (const ls of this.labStations) {
+      ls.orb.rotation.y = this.elapsed * 1.4;
+      ls.orb.position.y = 1.65 + Math.sin(this.elapsed * 2.3 + ls.x) * 0.14;
+      ls.ring.rotation.z = this.elapsed * 0.9;
+      // Distance LOD cull far lab beam particles (>110m)
+      ls.group.visible = Math.hypot(this.camera.position.x - ls.x, this.camera.position.z - ls.z) < 120;
+    }
+    if (this.dodgeCooldown > 0) this.dodgeCooldown = Math.max(0, this.dodgeCooldown - dt);
+    if (this.dodgeTimer > 0) {
+      this.dodgeTimer = Math.max(0, this.dodgeTimer - dt);
+      const pl = this.match.getPlayer();
+      if (pl && pl.status === 'alive' && !pl.inVehicleId) {
+        const step = 18 * dt;
+        const safe = resolveWorldCollisions(
+          pl.x + this.dodgeDirX * step,
+          pl.z + this.dodgeDirZ * step,
+          0.55,
+          WORLD_HALF_SIZE - 2,
+          this.playerY,
+        );
+        this.match.setPlayerTransform(safe.x, this.playerY, safe.z, pl.heading, step, false);
+      }
+    }
+    if (this.aimArcMesh) {
+      const pl = this.match.getPlayer();
+      if (this.match.phase === 'playing' && pl && pl.status === 'alive' && !pl.inVehicleId) {
+        this.aimArcMesh.visible = true;
+        this.aimArcMesh.position.set(pl.x, this.playerY + 0.09, pl.z);
+        this.aimArcMesh.rotation.z = -pl.heading + Math.PI / 2;
+        (this.aimArcMesh.material as THREE.MeshBasicMaterial).color.set(RESONANCE_META[pl.resonance].color);
+      } else {
+        this.aimArcMesh.visible = false;
+      }
+    }
 
     // Autonomous World NPCs follow linked daily time-of-day schedules & walk smoothly between districts
     const showNpcLabels = this.match.phase !== 'lobby';
@@ -3871,11 +4551,16 @@ export class RtiqaWorldEngine {
       const dx = entry.curX - entry.lastX;
       const dz = entry.curZ - entry.lastZ;
       const spd = Math.hypot(dx, dz) / Math.max(0.016, dt);
+      entry.lastX = entry.curX;
+      entry.lastZ = entry.curZ;
+      if (Math.hypot(entry.curX - camPos.x, entry.curZ - camPos.z) > 28) {
+        entry.rig.root.visible = false;
+        continue;
+      }
+      entry.rig.root.visible = true;
       entry.rig.root.position.set(entry.curX, 0, entry.curZ);
       if (entry.rig.nameSprite) entry.rig.nameSprite.visible = showNpcLabels;
       if (spd > 0.08) entry.rig.model.rotation.y = Math.atan2(dx, dz);
-      entry.lastX = entry.curX;
-      entry.lastZ = entry.curZ;
       animateExplorerRig(entry.rig, this.elapsed, dt, {
         speed: spd,
         sprinting: false,
@@ -3895,6 +4580,41 @@ export class RtiqaWorldEngine {
       if (cry) {
         cry.rotation.y = this.elapsed * 1.4;
         cry.position.y = 1.15 + Math.sin(this.elapsed * 2.4) * 0.14;
+      }
+    }
+
+    // Gently rotate rooftop Knowledge District Beacon Crystals
+    for (const db of this.districtBeacons) {
+      db.crystal.rotation.y = this.elapsed * 0.9 + db.phase;
+      db.crystal.position.y = db.baseY + Math.sin(this.elapsed * 1.6 + db.phase) * 0.38;
+      db.ring.rotation.z = -this.elapsed * 0.55 + db.phase;
+    }
+
+    // Animate live in-world physics rigs (subtle pulse on Ohm coil rings & calibrated beacons)
+    for (const entry of this.physicsRigs.values()) {
+      if (entry.def.kind === 'ohm_pylon' && entry.ring) {
+        const pulse = entry.state.overloaded ? 0.16 : 0.06;
+        entry.ring.position.y = 2.0 + Math.sin(this.elapsed * (entry.state.overloaded ? 9 : 2.6)) * pulse;
+        entry.ring.rotation.z = this.elapsed * (entry.state.calibrated ? 1.4 : 0.7);
+      } else if (entry.def.kind === 'lever_seesaw' && entry.state.calibrated) {
+        entry.pivot.rotation.z = Math.sin(this.elapsed * 1.8) * 0.015;
+      }
+    }
+
+    // Expand and fade active invention deployment pulse rings
+    for (let i = this.deployPulses.length - 1; i >= 0; i--) {
+      const dp = this.deployPulses[i];
+      dp.age += dt;
+      const t = dp.age / dp.maxAge;
+      if (t >= 1) {
+        this.scene.remove(dp.mesh);
+        (dp.mesh.material as THREE.Material).dispose();
+        this.deployPulses.splice(i, 1);
+      } else {
+        const ease = 1 - (1 - t) * (1 - t);
+        const s = 0.6 + ease * dp.maxScale;
+        dp.mesh.scale.set(s, s, 1);
+        (dp.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.92;
       }
     }
 
@@ -4030,8 +4750,13 @@ export class RtiqaWorldEngine {
       this.skyshipGroup.visible = false;
     }
 
-    // Lobby Pedestal visibility
+    // Lobby Pedestal & Home Interior LOD visibility
     this.lobbyPedestal.visible = this.match.phase === 'lobby';
+    if (this.homeShowcaseGroup) {
+      this.homeShowcaseGroup.visible =
+        this.match.phase === 'lobby' ||
+        Math.hypot(this.camera.position.x, this.camera.position.z - 32) < 36;
+    }
 
     // Knowledge Safe Zone visuals
     const z = this.match.zone;
@@ -4136,11 +4861,21 @@ export class RtiqaWorldEngine {
       const sy = this.match.airship.y;
       const sz = this.match.airship.z;
       const h = this.match.airship.heading;
-      this.camera.position.lerp(
-        _camPos.set(sx - Math.sin(h) * 28, sy + 14, sz - Math.cos(h) * 28),
-        1 - Math.exp(-4 * dt),
-      );
-      this.camera.lookAt(sx, sy - 2, sz);
+      // Aspect-compensated elevated three-quarter chase view so the full skyship
+      // AND sprawling Rtiqa metropolis below remain framed on desktop & narrow mobile.
+      const aspectComp = this.camera.aspect < 0.85 ? 1.55 : 1.0;
+      const back = 42 * aspectComp;
+      const side = 16 * aspectComp;
+      const up = 20 * aspectComp;
+      const desiredX = sx - Math.sin(h) * back + Math.cos(h) * side;
+      const desiredY = sy + up;
+      const desiredZ = sz - Math.cos(h) * back - Math.sin(h) * side;
+      if (this.lastCameraPhase !== 'airship') {
+        this.camera.position.set(desiredX, desiredY, desiredZ);
+      } else {
+        this.camera.position.lerp(_camPos.set(desiredX, desiredY, desiredZ), 1 - Math.exp(-5 * dt));
+      }
+      this.camera.lookAt(sx, sy - 4, sz);
     } else if (p) {
       const rawDist = p.skydiving ? 16 : this.cameraDist;
       const insideBuilding =
@@ -4164,6 +4899,7 @@ export class RtiqaWorldEngine {
       this.camera.lookAt(_lookAt);
     }
 
+    this.lastCameraPhase = this.match.phase;
     this.snapshotTimer += dt;
     if (this.snapshotTimer >= 0.12) {
       this.snapshotTimer = 0;
@@ -4218,11 +4954,66 @@ export class RtiqaWorldEngine {
     this.frameId = window.setTimeout(poll, 5);
   }
 
+  private handleVisibilityChange = (): void => {
+    this.pageHidden = document.hidden;
+    if (!this.pageHidden && !this.disposed) {
+      this.clock.getDelta(); // Reset delta so animations don't jump after tab return
+      cancelAnimationFrame(this.frameId);
+      window.clearTimeout(this.frameId);
+      this.tick();
+    }
+  };
+
+  public getPerfStats(): {
+    loadTimeMs: number;
+    fps: number;
+    isSoftwareGl: boolean;
+    drawCalls: number;
+    triangles: number;
+    geometries: number;
+    textures: number;
+    batchedSourceMeshes: number;
+    batchedMergedMeshes: number;
+    jsHeapMB: number | null;
+  } {
+    const info = this.renderer.info;
+    const perfMem = (performance as unknown as { memory?: { usedJSHeapSize?: number } }).memory;
+    const jsHeapMB =
+      perfMem && typeof perfMem.usedJSHeapSize === 'number'
+        ? Math.round((perfMem.usedJSHeapSize / (1024 * 1024)) * 10) / 10
+        : null;
+    return {
+      loadTimeMs: this.loadTimeMs,
+      fps: this.currentFps,
+      isSoftwareGl: this.isSoftwareGl,
+      drawCalls: info.render.calls,
+      triangles: info.render.triangles,
+      geometries: info.memory.geometries,
+      textures: info.memory.textures,
+      batchedSourceMeshes: this.batchInfo.sourceMeshes,
+      batchedMergedMeshes: this.batchInfo.mergedMeshes,
+      jsHeapMB,
+    };
+  }
+
   private tick = (): void => {
     if (this.disposed) return;
+    if (this.pageHidden) {
+      this.frameId = window.setTimeout(this.tick, 250);
+      return;
+    }
     const dt = Math.min(this.clock.getDelta(), 0.05);
     this.stepSimulation(dt);
     this.renderer.render(this.scene, this.camera);
+
+    this.frameCounter += 1;
+    const now = performance.now();
+    if (now - this.fpsSampleStart >= 400) {
+      this.currentFps = Math.max(1, Math.round((this.frameCounter * 1000) / Math.max(1, now - this.fpsSampleStart)));
+      this.frameCounter = 0;
+      this.fpsSampleStart = now;
+    }
+
     if (this.isSoftwareGl) {
       this.afterDraw(this.tick);
     } else {
@@ -4277,13 +5068,16 @@ export class RtiqaWorldEngine {
     this.camera.aspect = width / Math.max(height, 1);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
-    this.renderer.render(this.scene, this.camera);
+    if (!this.isSoftwareGl) {
+      this.renderer.render(this.scene, this.camera);
+    }
   };
 
   public dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.frameId);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);
@@ -4302,6 +5096,43 @@ export class RtiqaWorldEngine {
       this.waterfallHandle.mistPoints.geometry.dispose();
       (this.waterfallHandle.mistPoints.material as THREE.Material).dispose();
     }
+
+    // Thorough scene graph traversal to eliminate GPU geometry/material/sprite-map leaks on unmount
+    const disposedGeos = new Set<THREE.BufferGeometry>();
+    const disposedMats = new Set<THREE.Material>();
+    const disposedTex = new Set<THREE.Texture>();
+    this.scene.traverse((obj) => {
+      const anyObj = obj as unknown as {
+        geometry?: THREE.BufferGeometry;
+        material?: THREE.Material | THREE.Material[];
+      };
+      if (anyObj.geometry && !disposedGeos.has(anyObj.geometry)) {
+        disposedGeos.add(anyObj.geometry);
+        anyObj.geometry.dispose();
+      }
+      if (anyObj.material) {
+        const mats = Array.isArray(anyObj.material) ? anyObj.material : [anyObj.material];
+        for (const m of mats) {
+          if (disposedMats.has(m)) continue;
+          disposedMats.add(m);
+          const rec = m as unknown as Record<string, unknown>;
+          for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap']) {
+            const tex = rec[key];
+            if (tex && tex instanceof THREE.Texture && !disposedTex.has(tex)) {
+              disposedTex.add(tex);
+              tex.dispose();
+            }
+          }
+          m.dispose();
+        }
+      }
+    });
+
+    this.fxBeamGeo.dispose();
+    this.fxSphereGeo.dispose();
+    this.fxPulseRingGeo.dispose();
+    this.fxDomeGeo.dispose();
+    this.fxZoneRingGeo.dispose();
     this.textures.dispose();
     this.envTarget.dispose();
     this.renderer.dispose();

@@ -87,6 +87,8 @@ export interface AuthParticipant {
   overchargeUntil: number;
   cooldowns: [number, number, number, number];
   jacketColor: string;
+  ageBracket: 'child' | 'teen' | 'adult';
+  rating: number;
   lastMoveAt: number;
   aiGoalX: number;
   aiGoalZ: number;
@@ -167,6 +169,7 @@ export class AuthoritativeRoom {
     drainPerSecond: 3.5,
     shrinking: false,
   };
+  public weather: 'clear' | 'rain' | 'breeze' | 'fog' = 'clear';
   public lastResult: AuthoritativeMatchResult | null = null;
   private tickTimer: NodeJS.Timeout | null = null;
   private snapshotAccum = 0;
@@ -191,7 +194,13 @@ export class AuthoritativeRoom {
     this.onEmpty = onEmpty;
   }
 
-  public addHumanPlayer(id: string, displayName: string, jacketColor: string, ws: WebSocket): AuthParticipant {
+  public addHumanPlayer(
+    id: string,
+    displayName: string,
+    jacketColor: string,
+    ws: WebSocket,
+    meta?: { ageBracket?: 'child' | 'teen' | 'adult'; rating?: number },
+  ): AuthParticipant {
     const existing = this.participants.get(id);
     if (existing) {
       // Seamless RECONNECT restoring exact server-authoritative state!
@@ -240,6 +249,8 @@ export class AuthoritativeRoom {
       overchargeUntil: 0,
       cooldowns: [0, 0, 0, 0],
       jacketColor: jacketColor.slice(0, 12) || '#1f6f7e',
+      ageBracket: meta?.ageBracket ?? 'teen',
+      rating: Number(meta?.rating) || 1000,
       lastMoveAt: Date.now(),
       aiGoalX: 0,
       aiGoalZ: 0,
@@ -360,6 +371,8 @@ export class AuthoritativeRoom {
           overchargeUntil: 0,
           cooldowns: [0, 0, 0, 0],
           jacketColor: '#475569',
+          ageBracket: 'teen',
+          rating: 1000,
           lastMoveAt: Date.now(),
           aiGoalX: (Math.random() - 0.5) * 30,
           aiGoalZ: (Math.random() - 0.5) * 30,
@@ -431,7 +444,12 @@ export class AuthoritativeRoom {
     return { ok: true, item: crate };
   }
 
-  public handleAbilityCast(id: string, slot: number, targetId?: string): { ok: boolean; error?: string } {
+  public handleAbilityCast(
+    id: string,
+    slot: number,
+    targetId?: string,
+    discipline?: string,
+  ): { ok: boolean; error?: string; equalized?: boolean; mechanic?: string } {
     const p = this.participants.get(id);
     if (!p || p.status !== 'alive' || this.phase !== 'playing') return { ok: false, error: 'invalid_state' };
     if (slot < 1 || slot > 4) return { ok: false, error: 'invalid_slot' };
@@ -460,7 +478,38 @@ export class AuthoritativeRoom {
       return { ok: true };
     }
 
-    // Slot 1: Logic Beam — Server-authoritative resonance damage & deflect check!
+    // Slot 1: Server-authoritative 8-discipline Tactical Mechanics + Fairness Equalization
+    const disc = typeof discipline === 'string' ? discipline : 'optics';
+    if (disc === 'math_geo') {
+      p.cooldowns[0] = 3.2;
+      p.shield = Math.min(p.maxShield, p.shield + 24);
+      this.broadcast({ type: 'fx:pulse', kind: 'shield', byId: id, x: p.x, z: p.z, color: '#2dd4bf' });
+      return { ok: true, mechanic: 'vector_barrier' };
+    }
+    if (disc === 'biology') {
+      p.cooldowns[0] = 3.5;
+      p.focus = Math.min(p.maxFocus, p.focus + 20);
+      for (const ally of this.participants.values()) {
+        if (ally.teamId === p.teamId && ally.id !== p.id && ally.status === 'alive' && Math.hypot(ally.x - p.x, ally.z - p.z) <= 12) {
+          ally.focus = Math.min(ally.maxFocus, ally.focus + 18);
+        }
+      }
+      this.broadcast({ type: 'fx:pulse', kind: 'drone', byId: id, x: p.x, z: p.z, color: '#4ade80' });
+      return { ok: true, mechanic: 'ecosystem_bloom' };
+    }
+    if (disc === 'chemistry') {
+      p.cooldowns[0] = 2.8;
+      for (const o of this.participants.values()) {
+        if (o.teamId !== p.teamId && o.status === 'alive' && Math.hypot(o.x - p.x, o.z - p.z) <= 14) {
+          o.shield = Math.max(0, o.shield - 18);
+          this.applyDamage(o, 10);
+        }
+      }
+      this.broadcast({ type: 'fx:pulse', kind: 'optics', byId: id, x: p.x, z: p.z, color: '#10b981' });
+      this.checkMatchEnd();
+      return { ok: true, mechanic: 'reaction_mist' };
+    }
+
     p.cooldowns[0] = 1.4;
     let target = targetId ? this.participants.get(targetId) : undefined;
     if (!target || target.status !== 'alive' || target.teamId === p.teamId) {
@@ -474,17 +523,45 @@ export class AuthoritativeRoom {
       return { ok: false, error: 'out_of_range' };
     }
 
+    // Age-bracket / Rating fairness equalization!
+    const equalized = p.ageBracket !== target.ageBracket || Math.abs(p.rating - target.rating) >= 250;
+    const effectiveKp = equalized ? Math.min(p.knowledgePower, target.knowledgePower + 8) : p.knowledgePower;
+
     const isCounter = RESONANCE_COUNTER[p.resonance] === target.resonance;
     const isOvercharge = now < p.overchargeUntil;
-    const rawDamage = (12 + p.knowledgePower * 0.35) * (isCounter ? 1.6 : 1.0) * (isOvercharge ? 1.45 : 1.0);
+    const inRiverZone = p.x > -24 && p.x < 24 && p.z > -38 && p.z < -26;
+    const envMult =
+      (disc === 'electricity' && (inRiverZone || this.weather === 'rain') ? 1.18 : 1.0) *
+      (disc === 'language_logic' && this.weather === 'fog' ? 1.15 : 1.0) *
+      (disc === 'mechanics' && this.weather === 'breeze' ? 1.12 : 1.0) *
+      (p.y >= 3.2 && (disc === 'optics' || disc === 'math_geo') ? 1.12 : 1.0);
+    const rawDamage =
+      (12 + effectiveKp * 0.35) *
+      (isCounter ? 1.6 : 1.0) *
+      (isOvercharge ? 1.45 : 1.0) *
+      envMult;
 
     // Perfect Shield Deflect check!
     if (now < target.shieldWindowUntil) {
       target.deflects += 1;
       const reflected = rawDamage * 0.7;
       this.applyDamage(p, reflected);
-      this.broadcast({ type: 'combat:event', kind: 'deflect', attackerId: id, defenderId: target.id, amount: Math.round(reflected) });
-      return { ok: true };
+      this.broadcast({ type: 'combat:event', kind: 'deflect', attackerId: id, defenderId: target.id, amount: Math.round(reflected), equalized });
+      return { ok: true, equalized };
+    }
+
+    if (disc === 'magnetism' && Math.hypot(target.x - p.x, target.z - p.z) <= 12) {
+      const d = Math.max(0.2, Math.hypot(target.x - p.x, target.z - p.z));
+      target.x = Math.max(-80, Math.min(80, target.x + ((target.x - p.x) / d) * 4.5));
+      target.z = Math.max(-80, Math.min(80, target.z + ((target.z - p.z) / d) * 4.5));
+    } else if (disc === 'electricity') {
+      target.shield = Math.max(0, target.shield - 8);
+      for (const sec of this.participants.values()) {
+        if (sec.id !== target.id && sec.teamId !== p.teamId && sec.status === 'alive' && Math.hypot(sec.x - target.x, sec.z - target.z) <= 9) {
+          this.applyDamage(sec, Math.round(rawDamage * 0.6));
+          break;
+        }
+      }
     }
 
     if (isCounter) p.countersTriggered += 1;
@@ -492,6 +569,8 @@ export class AuthoritativeRoom {
     this.broadcast({
       type: 'combat:event',
       kind: isCounter ? 'counter' : 'beam',
+      mechanic: disc,
+      equalized,
       attackerId: id,
       defenderId: target.id,
       amount: Math.round(rawDamage),
@@ -499,7 +578,7 @@ export class AuthoritativeRoom {
       targetShield: Math.round(target.shield),
     });
     this.checkMatchEnd();
-    return { ok: true };
+    return { ok: true, equalized, mechanic: disc };
   }
 
   // Server-generated Scientific Duel — secret answer stays strictly on server!
@@ -703,16 +782,18 @@ export class AuthoritativeRoom {
       correct = Math.abs(Number(answer) - duel.expectedNumeric) <= 0.15;
     }
 
+    const equalized =
+      attacker.ageBracket !== defender.ageBracket || Math.abs(attacker.rating - defender.rating) >= 250;
     if (correct) {
       attacker.duelsWon += 1;
       attacker.knowledgePower += 12;
       attacker.gearCount += 1;
       attacker.overchargeUntil = Date.now() + 12_000;
-      this.applyDamage(defender, 65);
-      this.broadcast({ type: 'duel:resolved', duelId, winnerId: attackerId, loserId: defender.id, correct: true });
+      this.applyDamage(defender, equalized ? 55 : 65);
+      this.broadcast({ type: 'duel:resolved', duelId, winnerId: attackerId, loserId: defender.id, correct: true, equalized });
     } else {
       this.applyDamage(attacker, 18);
-      this.broadcast({ type: 'duel:resolved', duelId, winnerId: defender.id, loserId: attackerId, correct: false });
+      this.broadcast({ type: 'duel:resolved', duelId, winnerId: defender.id, loserId: attackerId, correct: false, equalized });
     }
     this.checkMatchEnd();
     return { ok: true, correct };
@@ -755,6 +836,21 @@ export class AuthoritativeRoom {
     return true;
   }
 
+  private eliminateParticipant(target: AuthParticipant): void {
+    target.status = 'eliminated';
+    const drop: ServerLootItem = {
+      id: `drop-${target.id}-${Date.now()}`,
+      x: Math.round(target.x * 10) / 10,
+      z: Math.round(target.z * 10) / 10,
+      itemId: 'shield-cell',
+      rarity: 'epic',
+      kp: Math.max(8, Math.min(20, Math.round(target.knowledgePower * 0.25))),
+      openedBy: null,
+    };
+    this.loot.push(drop);
+    this.broadcast({ type: 'loot:spawned', loot: drop, eliminatedId: target.id });
+  }
+
   private applyDamage(target: AuthParticipant, rawAmount: number): void {
     let rem = Math.max(0, rawAmount);
     if (target.shield > 0) {
@@ -771,7 +867,7 @@ export class AuthoritativeRoom {
         target.status = 'downed';
         target.downedTimer = 25;
       } else {
-        target.status = 'eliminated';
+        this.eliminateParticipant(target);
       }
     }
   }
@@ -806,12 +902,12 @@ export class AuthoritativeRoom {
 
       // Reconnect timeout cleanup after 90s
       if (!p.connected && p.disconnectedAt && now - p.disconnectedAt > 90_000) {
-        p.status = 'eliminated';
+        this.eliminateParticipant(p);
       }
 
       if (p.status === 'downed') {
         p.downedTimer -= dt;
-        if (p.downedTimer <= 0) p.status = 'eliminated';
+        if (p.downedTimer <= 0) this.eliminateParticipant(p);
         continue;
       }
       if (p.status !== 'alive') continue;
@@ -828,10 +924,20 @@ export class AuthoritativeRoom {
 
     this.checkMatchEnd();
 
+    if (Math.floor(this.elapsedSeconds) % 45 === 0 && this.elapsedSeconds > 1) {
+      const weathers: ('clear' | 'rain' | 'breeze' | 'fog')[] = ['clear', 'rain', 'breeze', 'fog'];
+      this.weather = weathers[Math.floor(this.elapsedSeconds / 45) % weathers.length];
+    }
+
     this.snapshotAccum += dt;
     if (this.snapshotAccum >= 0.4) {
       this.snapshotAccum = 0;
-      this.broadcast({ type: 'match:tick', zone: this.zone, players: Array.from(this.participants.values()).map((p) => this.publicPlayer(p)) });
+      this.broadcast({
+        type: 'match:tick',
+        zone: this.zone,
+        weather: this.weather,
+        players: Array.from(this.participants.values()).map((p) => this.publicPlayer(p)),
+      });
     }
   }
 

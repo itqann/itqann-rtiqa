@@ -35,6 +35,27 @@ import {
   RobotTrainingProfile,
   simulateAutonomousRobotRun,
 } from './advancedAiSystems';
+import {
+  createDefaultDisciplineMastery,
+  DisciplineMasteryMap,
+  recordAssistedUse,
+  ScientificDiscipline,
+} from './scientificCombatEngine';
+import { LearnerTier, LearningStageId, recordLearningStage } from './smartLearningEngine';
+import {
+  completeKnowledgeNode,
+  KnowledgeProgressMap,
+} from './knowledgeTreeEngine';
+import {
+  craftCustomToolSpec,
+  CustomToolSpec,
+} from './combatEnvironmentAndSynergy';
+import {
+  diagnoseCombatOutcome,
+  LossDiagnosisReport,
+  updateWeaknessStats,
+  WeaknessStatsMap,
+} from './dynamicAdventuresAndTutor';
 
 export type GraphicsQuality = 'low' | 'medium' | 'high' | 'ultra';
 export type TimeMode = 'auto' | 'dawn' | 'noon' | 'sunset' | 'night';
@@ -77,6 +98,8 @@ export interface PlayerProfile {
   solvedScenarios: string[];
   unlockedVehicleSkins: string[];
   activeVehicleSkin: string;
+  learnerTier: LearnerTier;
+  disciplineMastery: DisciplineMasteryMap;
   arabic: boolean;
   graphics: GraphicsQuality;
   timeMode: TimeMode;
@@ -85,6 +108,11 @@ export interface PlayerProfile {
   touchScale: number;
   touchOpacity: number;
   cameraSensitivity: number;
+  knowledgeNodes: KnowledgeProgressMap;
+  customTools: CustomToolSpec[];
+  activeCustomToolId: string | null;
+  weaknessStats: WeaknessStatsMap;
+  lastLossDiagnosis: LossDiagnosisReport | null;
 }
 
 const PROFILE_KEY_V3 = 'rtiqa-world.profile.v3';
@@ -141,6 +169,8 @@ export function createDefaultProfile(): PlayerProfile {
     solvedScenarios: [],
     unlockedVehicleSkins: ['veh-rtiqa-teal'],
     activeVehicleSkin: 'veh-rtiqa-teal',
+    learnerTier: 'school',
+    disciplineMastery: createDefaultDisciplineMastery(),
     arabic: true,
     graphics: 'medium',
     timeMode: 'auto',
@@ -149,6 +179,11 @@ export function createDefaultProfile(): PlayerProfile {
     touchScale: 1.0,
     touchOpacity: 0.85,
     cameraSensitivity: 1.0,
+    knowledgeNodes: {},
+    customTools: [],
+    activeCustomToolId: null,
+    weaknessStats: {},
+    lastLossDiagnosis: null,
   };
 }
 
@@ -283,6 +318,18 @@ export function parseProfilePayload(raw: string | null): PlayerProfile {
         typeof parsed.activeVehicleSkin === 'string' && VEHICLE_SKINS.some((v) => v.id === parsed.activeVehicleSkin)
           ? parsed.activeVehicleSkin
           : 'veh-rtiqa-teal',
+      learnerTier:
+        parsed.learnerTier === 'kids' ||
+        parsed.learnerTier === 'beginner' ||
+        parsed.learnerTier === 'school' ||
+        parsed.learnerTier === 'university' ||
+        parsed.learnerTier === 'advanced'
+          ? parsed.learnerTier
+          : 'school',
+      disciplineMastery: {
+        ...createDefaultDisciplineMastery(),
+        ...(parsed.disciplineMastery && typeof parsed.disciplineMastery === 'object' ? parsed.disciplineMastery : {}),
+      },
       arabic: typeof parsed.arabic === 'boolean' ? parsed.arabic : true,
       graphics:
         parsed.graphics === 'low' ||
@@ -317,6 +364,23 @@ export function parseProfilePayload(raw: string | null): PlayerProfile {
         typeof parsed.cameraSensitivity === 'number' && Number.isFinite(parsed.cameraSensitivity)
           ? Math.max(0.5, Math.min(1.8, parsed.cameraSensitivity))
           : 1.0,
+      knowledgeNodes:
+        parsed.knowledgeNodes && typeof parsed.knowledgeNodes === 'object'
+          ? (parsed.knowledgeNodes as KnowledgeProgressMap)
+          : {},
+      customTools: Array.isArray(parsed.customTools)
+        ? (parsed.customTools as CustomToolSpec[]).slice(0, 4)
+        : [],
+      activeCustomToolId:
+        typeof parsed.activeCustomToolId === 'string' ? parsed.activeCustomToolId : null,
+      weaknessStats:
+        parsed.weaknessStats && typeof parsed.weaknessStats === 'object'
+          ? (parsed.weaknessStats as WeaknessStatsMap)
+          : {},
+      lastLossDiagnosis:
+        parsed.lastLossDiagnosis && typeof parsed.lastLossDiagnosis === 'object'
+          ? (parsed.lastLossDiagnosis as LossDiagnosisReport)
+          : null,
     };
   } catch {
     return createDefaultProfile();
@@ -877,5 +941,162 @@ export function advanceGrandExpedition(
 export function getBlueprintByToolId(toolId: string) {
   return LAB_BLUEPRINTS.find((b) => b.expeditionToolId === toolId);
 }
+
+export function setLearnerTier(profile: PlayerProfile, tier: LearnerTier): PlayerProfile {
+  return { ...profile, learnerTier: tier };
+}
+
+export function recordDisciplineLearning(
+  profile: PlayerProfile,
+  discipline: ScientificDiscipline,
+  stage: LearningStageId,
+  accuracy: number,
+): { profile: PlayerProfile; xpGain: number } {
+  const { map, xpGain } = recordLearningStage(profile.disciplineMastery, discipline, stage, accuracy);
+  const nextXp = profile.practiceXp + xpGain;
+  const draft: PlayerProfile = {
+    ...profile,
+    practiceXp: nextXp,
+    level: computeLevel(nextXp).level,
+    coins: profile.coins + (accuracy >= 0.7 ? 12 : 4),
+    disciplineMastery: map,
+  };
+  draft.badges = unlockBadges(draft);
+  return { profile: draft, xpGain };
+}
+
+export function recordDisciplineAssist(
+  profile: PlayerProfile,
+  discipline: ScientificDiscipline,
+): PlayerProfile {
+  return {
+    ...profile,
+    disciplineMastery: recordAssistedUse(profile.disciplineMastery, discipline),
+  };
+}
+
+export function recordScientificClashOutcome(
+  profile: PlayerProfile,
+  discipline: ScientificDiscipline,
+  won: boolean,
+  masteryXpGain: number,
+  coinsGain: number,
+): PlayerProfile {
+  const nextXp = profile.practiceXp + masteryXpGain;
+  const prevEntry = profile.disciplineMastery[discipline] ?? {
+    masteryXp: 0,
+    level: 1,
+    stagesCompleted: [],
+    correctStreak: 0,
+    assistedUses: 0,
+  };
+  const nextMasteryXp = prevEntry.masteryXp + masteryXpGain;
+  const draft: PlayerProfile = {
+    ...profile,
+    practiceXp: nextXp,
+    level: computeLevel(nextXp).level,
+    coins: profile.coins + coinsGain,
+    duelsWon: profile.duelsWon + (won ? 1 : 0),
+    disciplineMastery: {
+      ...profile.disciplineMastery,
+      [discipline]: {
+        ...prevEntry,
+        masteryXp: nextMasteryXp,
+        level: Math.min(10, Math.floor(Math.sqrt(nextMasteryXp / 55)) + 1),
+        stagesCompleted: prevEntry.stagesCompleted.includes('compete')
+          ? prevEntry.stagesCompleted
+          : [...prevEntry.stagesCompleted, 'compete'],
+        correctStreak: won ? prevEntry.correctStreak + 1 : 0,
+      },
+    },
+  };
+  draft.badges = unlockBadges(draft);
+  return draft;
+}
+
+export function completeProfileKnowledgeNode(
+  profile: PlayerProfile,
+  nodeId: string,
+  accuracy: number,
+  performedDirectly = true,
+): { ok: boolean; profile: PlayerProfile; xpGain: number; coinsGain: number; reason?: string } {
+  const res = completeKnowledgeNode(profile.knowledgeNodes, nodeId, accuracy, performedDirectly);
+  if (!res.ok) return { ok: false, profile, xpGain: 0, coinsGain: 0, reason: res.reason };
+  const nextXp = profile.practiceXp + res.xpGain;
+  const draft: PlayerProfile = {
+    ...profile,
+    practiceXp: nextXp,
+    level: computeLevel(nextXp).level,
+    coins: profile.coins + res.coinsGain,
+    knowledgeNodes: res.progress,
+  };
+  draft.badges = unlockBadges(draft);
+  return { ok: true, profile: draft, xpGain: res.xpGain, coinsGain: res.coinsGain };
+}
+
+export function craftProfileCustomTool(
+  profile: PlayerProfile,
+  baseItemId: string,
+  modAId: string,
+  modBId: string,
+  costCoins = 35,
+): { ok: boolean; profile: PlayerProfile; reason?: string } {
+  if (profile.coins < costCoins) return { ok: false, profile, reason: 'insufficient_coins' };
+  const crafted = craftCustomToolSpec(baseItemId, modAId, modBId);
+  if (!crafted.ok || !crafted.tool) return { ok: false, profile, reason: crafted.reason };
+  const nextTools = [crafted.tool, ...profile.customTools.filter((t) => t.id !== crafted.tool!.id)].slice(0, 4);
+  return {
+    ok: true,
+    profile: {
+      ...profile,
+      coins: profile.coins - costCoins,
+      customTools: nextTools,
+      activeCustomToolId: crafted.tool.id,
+    },
+  };
+}
+
+export function recordProfileCombatDiagnostics(
+  profile: PlayerProfile,
+  input: {
+    won: boolean;
+    accuracy: number;
+    playerDiscipline: ScientificDiscipline;
+    rivalDiscipline: ScientificDiscipline;
+    weather: 'clear' | 'rain' | 'breeze' | 'fog';
+    inWater: boolean;
+    elevated: boolean;
+    overcharged: boolean;
+  },
+): { profile: PlayerProfile; diagnosis: LossDiagnosisReport | null } {
+  const nextWeakness = updateWeaknessStats(
+    profile.weaknessStats,
+    input.playerDiscipline,
+    input.won,
+    input.accuracy,
+  );
+  const diagnosis = input.won
+    ? null
+    : diagnoseCombatOutcome({
+        playerDiscipline: input.playerDiscipline,
+        rivalDiscipline: input.rivalDiscipline,
+        accuracy: input.accuracy,
+        weather: input.weather,
+        inWater: input.inWater,
+        elevated: input.elevated,
+        overcharged: input.overcharged,
+        knowledgeProgress: profile.knowledgeNodes,
+      });
+  return {
+    diagnosis,
+    profile: {
+      ...profile,
+      weaknessStats: nextWeakness,
+      lastLossDiagnosis: diagnosis ?? profile.lastLossDiagnosis,
+    },
+  };
+}
+
+
 
 

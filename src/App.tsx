@@ -6,9 +6,17 @@ import { InventoryDrawer } from './components/InventoryDrawer';
 import { LabPulseModal } from './components/LabPulseModal';
 import { MiniMap } from './components/MiniMap';
 import { PlayerHomeModal } from './components/PlayerHomeModal';
+import { PostLossCoachModal } from './components/PostLossCoachModal';
 import { ProgressionHubModal } from './components/ProgressionHubModal';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { ScientificAcademyModal } from './components/ScientificAcademyModal';
 import { ScientificDuelModal } from './components/ScientificDuelModal';
+import { OnboardingGuidedModal } from './components/OnboardingGuidedModal';
+import { InteractiveCompetitionModal } from './components/InteractiveCompetitionModal';
+import {
+  DynamicLabEncounterModal,
+  DynamicProgressMetrics,
+} from './components/DynamicLabEncounterModal';
 import { SettingsModal } from './components/SettingsModal';
 import { VirtualJoystick } from './components/VirtualJoystick';
 import { soundEngine } from './core/audio';
@@ -40,24 +48,45 @@ import {
 import {
   awardMysteryDiscovery,
   awardRelicDiscovery,
+  completeProfileKnowledgeNode,
   completeWorldQuest,
   computeLevel,
+  craftProfileCustomTool,
   GraphicsQuality,
   loadProfile,
   PlayerProfile,
   purchaseHomeCosmetic,
   purchaseHomeFurniture,
+  recordDisciplineAssist,
+  recordDisciplineLearning,
+  recordProfileCombatDiagnostics,
+  recordScientificClashOutcome,
   saveProfile,
+  setLearnerTier,
   TimeMode,
   toggleHomeFurniture,
   unlockBadges,
 } from './core/profileStore';
+import { DISCIPLINE_META, getZoneAt, ScientificDiscipline } from './core/scientificCombatEngine';
+import { getSuggestedComboPartners } from './core/combatMechanicsRegistry';
+import {
+  getWorldEventById,
+  selectActiveWorldEvent,
+} from './core/dynamicPhenomenaAndInventionEngine';
+import {
+  getInventionDeployEffect,
+  getLiveCounterplayTip,
+  InWorldRigDef,
+  InWorldRigState,
+} from './core/inWorldSimulationEngine';
+import { KnowledgeDomainId } from './core/knowledgeTreeEngine';
+import { disciplineToDomain, LossDiagnosisReport } from './core/dynamicAdventuresAndTutor';
 import { MYSTERY_ZONES, VEHICLE_SKINS } from './core/progressionSystems';
 import { ROBOT_BEHAVIORS } from './core/advancedAiSystems';
 import { WORLD_NPCS, WORLD_RELICS } from './world/cityLayout';
 import { RtiqaWorldEngine, WorldInput } from './world/RtiqaWorldEngine';
 
-type OverlayPanel = 'none' | 'inventory' | 'studio' | 'settings' | 'map' | 'rankings' | 'home' | 'progression';
+type OverlayPanel = 'none' | 'inventory' | 'studio' | 'settings' | 'map' | 'rankings' | 'home' | 'progression' | 'academy';
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -89,6 +118,11 @@ export default function App() {
   const [duelRivalId, setDuelRivalId] = useState<string | null>(null);
   const [recallStationId, setRecallStationId] = useState<string | null>(null);
   const [activeNpcId, setActiveNpcId] = useState<string | null>(null);
+  const [academyDiscipline, setAcademyDiscipline] = useState<ScientificDiscipline>('electricity');
+  const [academyTab, setAcademyTab] = useState<'tree' | 'learn' | 'workbench' | 'dynamic' | 'foundations' | 'clash' | 'mastery'>('tree');
+  const [academyDomain, setAcademyDomain] = useState<KnowledgeDomainId>('physics');
+  const [academyNodeId, setAcademyNodeId] = useState<string | null>(null);
+  const [activeCoachReport, setActiveCoachReport] = useState<LossDiagnosisReport | null>(null);
   const [labOpen, setLabOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<MatchSnapshot | null>(null);
   const [inviteCode] = useState(() => `RTQ-${Math.floor(1000 + Math.random() * 8999)}`);
@@ -102,6 +136,46 @@ export default function App() {
   const [remoteToast, setRemoteToast] = useState<string | null>(null);
   const [syncResult, setSyncResult] = useState<{ verifiedXp?: number; ratingDelta?: number } | null>(null);
   const [commsOpen, setCommsOpen] = useState(false);
+  const [showOnboarding, setShowOnboarding] = useState(false);
+  const [showCompetition, setShowCompetition] = useState(false);
+  const [showDynamicLab, setShowDynamicLab] = useState(false);
+  const [activeWorldEventId, setActiveWorldEventId] = useState<string>(() =>
+    selectActiveWorldEvent(Math.floor(Date.now() / (1000 * 60 * 15))).id,
+  );
+  const [solvedControlSeeds, setSolvedControlSeeds] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('rtiqa_solved_ctrl_seeds_v1');
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [dynamicMetrics, setDynamicMetrics] = useState<DynamicProgressMetrics>(() => {
+    try {
+      const raw = window.localStorage.getItem('rtiqa_dynamic_metrics_v1');
+      if (raw) return JSON.parse(raw) as DynamicProgressMetrics;
+    } catch {
+      // ignore storage errors
+    }
+    return {
+      recallAccuracy: 0.72,
+      controlAccuracy: 0,
+      unseenTransferSuccesses: 0,
+      discoveredInventions: [],
+    };
+  });
+  const [nearbyRig, setNearbyRig] = useState<{ def: InWorldRigDef; state: InWorldRigState } | null>(null);
+  const [calibratedRigIds, setCalibratedRigIds] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('rtiqa_calibrated_rigs_v1');
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [activeInventionIdx, setActiveInventionIdx] = useState(0);
+  const [inventionCooldown, setInventionCooldown] = useState(0);
+  const deployInventionRef = useRef<() => void>(() => {});
   const browserOnline = useOnlineStatus();
   const profileSyncTimerRef = useRef<number | null>(null);
 
@@ -124,8 +198,10 @@ export default function App() {
     soundEngine.setMuted(profile.audioMuted);
   }, [profile.audioMuted]);
 
-  // Keep 3D Home showcase, Mystery Shrines, Vehicle Paint & MatchEngine relic/quest trackers in sync with PlayerProfile
+  // Keep 3D Home showcase, Knowledge Tree, Mystery Shrines, Vehicle Paint & MatchEngine trackers in sync
   useEffect(() => {
+    const activeTool = profile.customTools.find((t) => t.id === profile.activeCustomToolId) ?? null;
+    matchRef.current?.syncKnowledgeProfile(profile.knowledgeNodes, activeTool);
     matchRef.current?.syncHomeProgress(profile.homeState.discoveredRelics, profile.homeState.completedQuests);
     worldRef.current?.syncHomeShowcase(profile.homeState, profile.appearance.buddySkin);
     const activeVeh = VEHICLE_SKINS.find((v) => v.id === profile.activeVehicleSkin);
@@ -143,6 +219,9 @@ export default function App() {
     profile.activeVehicleSkin,
     profile.robotState.level,
     profile.robotTraining.behavior,
+    profile.knowledgeNodes,
+    profile.customTools,
+    profile.activeCustomToolId,
   ]);
 
   // Expose semantic game lifecycle state on document.body.dataset.state
@@ -241,6 +320,10 @@ export default function App() {
       onMatchEnd: handleMatchEnd,
     });
     match.setWeatherMode(profileRef.current.weatherMode);
+    match.syncKnowledgeProfile(
+      profileRef.current.knowledgeNodes,
+      profileRef.current.customTools.find((t) => t.id === profileRef.current.activeCustomToolId) ?? null,
+    );
     match.syncHomeProgress(
       profileRef.current.homeState.discoveredRelics,
       profileRef.current.homeState.completedQuests,
@@ -275,6 +358,22 @@ export default function App() {
         onSnapshot: (vehId) => {
           const snap = match.getSnapshot(vehId);
           setSnapshot(snap);
+          const rigNear = worldRef.current?.getNearbyInWorldRig() ?? null;
+          setNearbyRig((prev) => {
+            if (!prev && !rigNear) return prev;
+            if (
+              prev &&
+              rigNear &&
+              prev.def.id === rigNear.def.id &&
+              prev.state.value === rigNear.state.value &&
+              prev.state.calibrated === rigNear.state.calibrated
+            ) {
+              return prev;
+            }
+            return rigNear;
+          });
+          const invCd = Math.round(match.getInventionCooldownRemaining() * 10) / 10;
+          setInventionCooldown((prev) => (prev === invCd ? prev : invCd));
           if (snap.phase === 'playing' || snap.phase === 'skydiving') {
             onlineClient.sendPlayerState({
               x: snap.player.x,
@@ -450,7 +549,7 @@ export default function App() {
         if (panelRef.current === 'none') {
           if (e.code === 'Digit1') {
             world.fireAbility(1);
-            onlineClient.castServerAbility(1);
+            onlineClient.castServerAbility(1, undefined, match.activeDiscipline);
           } else if (e.code === 'Digit2') {
             world.fireAbility(2);
             onlineClient.castServerAbility(2);
@@ -460,13 +559,30 @@ export default function App() {
           } else if (e.code === 'Digit4') {
             world.fireAbility(4);
             onlineClient.castServerAbility(4);
+          } else if (e.code === 'Tab') {
+            e.preventDefault();
+            world.cycleActiveTool(1);
           } else if (e.code === 'KeyQ') world.cycleResonance();
           else if (e.code === 'KeyR') world.triggerEurekaPulse();
           else if (e.code === 'KeyT' && match.labCooldown <= 0) {
             keysRef.current.clear();
             setLabOpen(true);
-          } else if (e.code === 'KeyE') world.triggerContextInteract();
-          else if (e.code === 'KeyG') world.toggleCarry();
+          } else if (e.code === 'KeyE') {
+            const st = world.getNearestLabStation();
+            if (st) {
+              setAcademyDiscipline(st.discipline);
+              setAcademyDomain(disciplineToDomain(st.discipline));
+              setAcademyNodeId(null);
+              setAcademyTab('tree');
+              setPanel('academy');
+            } else {
+              world.triggerContextInteract();
+            }
+          } else if (e.code === 'KeyC') {
+            world.performDodge();
+          } else if (e.code === 'KeyX') {
+            deployInventionRef.current();
+          } else if (e.code === 'KeyG') world.toggleCarry();
           else if (e.code === 'KeyF') {
             world.placePingAhead();
             const pl = match.getPlayer();
@@ -477,7 +593,7 @@ export default function App() {
           }
         }
         if (e.code === 'KeyI') setPanel((p) => (p === 'inventory' ? 'none' : 'inventory'));
-        else if (e.code === 'KeyC') setPanel((p) => (p === 'studio' ? 'none' : 'studio'));
+        else if (e.code === 'KeyU') setPanel((p) => (p === 'studio' ? 'none' : 'studio'));
       }
     };
 
@@ -500,11 +616,14 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
+    (window as unknown as { __rtiqaPerf?: () => unknown }).__rtiqaPerf = () =>
+      worldRef.current?.getPerfStats() ?? null;
 
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
+      delete (window as unknown as { __rtiqaPerf?: () => unknown }).__rtiqaPerf;
       world.dispose();
       worldRef.current = null;
     };
@@ -518,6 +637,10 @@ export default function App() {
     setSyncResult(null);
     const startPhase = mode === 'explore' ? 'playing' : 'airship';
     m.setupMatch(mode, profileRef.current.appearance, startPhase, mapId);
+    m.syncKnowledgeProfile(
+      profileRef.current.knowledgeNodes,
+      profileRef.current.customTools.find((t) => t.id === profileRef.current.activeCustomToolId) ?? null,
+    );
     m.syncHomeProgress(
       profileRef.current.homeState.discoveredRelics,
       profileRef.current.homeState.completedQuests,
@@ -525,6 +648,7 @@ export default function App() {
     w.rebuildMatchEntities();
     w.syncHomeShowcase(profileRef.current.homeState, profileRef.current.appearance.buddySkin);
     setPanel('none');
+    setActiveCoachReport(null);
     setDuelRivalId(null);
     setRecallStationId(null);
     setActiveNpcId(null);
@@ -681,16 +805,261 @@ export default function App() {
     persistProfile((prev) => ({ ...prev, arabic: nextLang === 'ar' }));
   }, [lang, persistProfile]);
 
+  const handleCompleteOnboarding = useCallback(
+    (doctrine: ScientificDiscipline, dest: 'school' | 'battle' | 'world') => {
+      setShowOnboarding(false);
+      try {
+        localStorage.setItem('rtiqa_onboarding_completed', '1');
+      } catch {
+        // ignore storage errors
+      }
+      persistProfile((prev) => {
+        const nextXp = prev.practiceXp + 50;
+        const nextCoins = prev.coins + 30;
+        return {
+          ...prev,
+          practiceXp: nextXp,
+          coins: nextCoins,
+          level: computeLevel(nextXp).level,
+        };
+      });
+      setAcademyDiscipline(doctrine);
+      if (dest === 'school') {
+        setAcademyTab('foundations');
+        setPanel('academy');
+      } else if (dest === 'battle') {
+        setAcademyTab('clash');
+        setPanel('academy');
+      } else {
+        setPanel('none');
+      }
+    },
+    [persistProfile],
+  );
+
+  const handleCompetitionRoundScored = useCallback(
+    (payload: {
+      discipline: ScientificDiscipline;
+      correct: boolean;
+      xpAwarded: number;
+      coinsAwarded: number;
+      shieldDelta: number;
+      damageMultiplier: number;
+      masteryCredit: number;
+    }) => {
+      if (!payload.correct || payload.masteryCredit <= 0) return;
+      persistProfile((prev) => {
+        const learned = recordDisciplineLearning(prev, payload.discipline, 'compete', 1);
+        const bonusXp = Math.max(0, payload.xpAwarded - learned.xpGain);
+        const nextXp = learned.profile.practiceXp + bonusXp;
+        return {
+          ...learned.profile,
+          practiceXp: nextXp,
+          level: computeLevel(nextXp).level,
+          coins: learned.profile.coins + payload.coinsAwarded,
+        };
+      });
+      matchRef.current?.applyCompetitionBoost(payload.shieldDelta, payload.damageMultiplier);
+      refreshSnap();
+    },
+    [persistProfile, refreshSnap],
+  );
+
+  const persistDynamicMetrics = useCallback((next: DynamicProgressMetrics) => {
+    setDynamicMetrics(next);
+    try {
+      window.localStorage.setItem('rtiqa_dynamic_metrics_v1', JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handleSelectWorldEvent = useCallback((eventId: string) => {
+    setActiveWorldEventId(eventId);
+    const ev = getWorldEventById(eventId);
+    matchRef.current?.setWorldEvent(ev.id);
+    worldRef.current?.applyWorldEventVisuals(ev.beaconTintHex, ev.skyTintHex);
+    refreshSnap();
+  }, [refreshSnap]);
+
+  const handleControlVerified = useCallback(
+    (payload: {
+      discipline: ScientificDiscipline;
+      accuracyRatio: number;
+      shieldCharge: number;
+      xpAwarded: number;
+      seedId: string;
+    }) => {
+      const isNewSeed = !solvedControlSeeds.includes(payload.seedId);
+      const nextSeeds = isNewSeed ? [...solvedControlSeeds, payload.seedId].slice(-60) : solvedControlSeeds;
+      if (isNewSeed) {
+        setSolvedControlSeeds(nextSeeds);
+        try {
+          window.localStorage.setItem('rtiqa_solved_ctrl_seeds_v1', JSON.stringify(nextSeeds));
+        } catch {
+          // ignore
+        }
+      }
+      persistDynamicMetrics({
+        ...dynamicMetrics,
+        controlAccuracy: Math.max(dynamicMetrics.controlAccuracy, payload.accuracyRatio),
+        unseenTransferSuccesses: dynamicMetrics.unseenTransferSuccesses + (isNewSeed ? 1 : 0),
+      });
+      persistProfile((prev) => {
+        const learned = recordDisciplineLearning(prev, payload.discipline, 'apply', payload.accuracyRatio);
+        const bonusXp = isNewSeed ? Math.max(0, payload.xpAwarded - learned.xpGain) : 0;
+        const nextXp = learned.profile.practiceXp + bonusXp;
+        return {
+          ...learned.profile,
+          practiceXp: nextXp,
+          level: computeLevel(nextXp).level,
+          coins: learned.profile.coins + (isNewSeed ? 22 : 6),
+        };
+      });
+      matchRef.current?.applyCompetitionBoost(payload.shieldCharge, 1.35);
+      refreshSnap();
+    },
+    [dynamicMetrics, persistDynamicMetrics, persistProfile, refreshSnap, solvedControlSeeds],
+  );
+
+  const handleInventionUnlocked = useCallback(
+    (payload: {
+      recipeId: string;
+      discipline: ScientificDiscipline;
+      xpAwarded: number;
+      nameAr: string;
+      nameEn: string;
+    }) => {
+      if (dynamicMetrics.discoveredInventions.includes(payload.recipeId)) return;
+      persistDynamicMetrics({
+        ...dynamicMetrics,
+        discoveredInventions: [...dynamicMetrics.discoveredInventions, payload.recipeId],
+      });
+      persistProfile((prev) => {
+        const learned = recordDisciplineLearning(prev, payload.discipline, 'experiment', 1);
+        const bonusXp = Math.max(0, payload.xpAwarded - learned.xpGain);
+        const nextXp = learned.profile.practiceXp + bonusXp;
+        return {
+          ...learned.profile,
+          practiceXp: nextXp,
+          level: computeLevel(nextXp).level,
+          coins: learned.profile.coins + 35,
+          gems: learned.profile.gems + 2,
+        };
+      });
+      setRemoteToast(L(`اختراع جديد: ${payload.nameAr}`, `New Invention: ${payload.nameEn}`));
+      window.setTimeout(() => setRemoteToast(null), 3200);
+    },
+    [L, dynamicMetrics, persistDynamicMetrics, persistProfile],
+  );
+
+  const handleAdjustInWorldRig = useCallback(
+    (rigId: string, rawVal: number) => {
+      const nextState = worldRef.current?.updateInWorldRig(rigId, rawVal);
+      if (!nextState) return;
+      const near = worldRef.current?.getNearbyInWorldRig(24);
+      if (near && near.def.id === rigId) {
+        setNearbyRig(near);
+        if (nextState.calibrated && !calibratedRigIds.includes(rigId)) {
+          const nextIds = [...calibratedRigIds, rigId];
+          setCalibratedRigIds(nextIds);
+          try {
+            window.localStorage.setItem('rtiqa_calibrated_rigs_v1', JSON.stringify(nextIds));
+          } catch {
+            // ignore storage errors
+          }
+          matchRef.current?.applyCompetitionBoost(near.def.rewardShield, 1.35);
+          worldRef.current?.spawnInventionDeployFx(0x10b981, 6.5);
+          soundEngine.playRelic();
+          persistProfile((prev) => {
+            const learned = recordDisciplineLearning(prev, near.def.discipline, 'experiment', 1);
+            const bonusXp = Math.max(0, near.def.rewardXp - learned.xpGain);
+            const nextXp = learned.profile.practiceXp + bonusXp;
+            return {
+              ...learned.profile,
+              practiceXp: nextXp,
+              level: computeLevel(nextXp).level,
+              coins: learned.profile.coins + 20,
+            };
+          });
+          setRemoteToast(
+            L(
+              `تمت معايرة ${near.def.titleAr} (+${near.def.rewardXp} XP)`,
+              `Calibrated ${near.def.titleEn} (+${near.def.rewardXp} XP)`,
+            ),
+          );
+          window.setTimeout(() => setRemoteToast(null), 3200);
+          refreshSnap();
+        }
+      }
+    },
+    [L, calibratedRigIds, persistProfile, refreshSnap],
+  );
+
+  const handleDeployInvention = useCallback(() => {
+    const unlocked = dynamicMetrics.discoveredInventions;
+    if (unlocked.length === 0) return;
+    const recipeId = unlocked[activeInventionIdx % unlocked.length];
+    const effect = getInventionDeployEffect(recipeId);
+    if (!effect) return;
+    const res = matchRef.current?.deployInventionEffect(recipeId);
+    if (res?.ok && res.effect) {
+      worldRef.current?.spawnInventionDeployFx(res.effect.colorHex, res.effect.radiusMeters);
+      soundEngine.playEureka();
+      setInventionCooldown(res.effect.cooldownSec);
+      refreshSnap();
+    } else if (res?.reason === 'cooldown') {
+      setRemoteToast(L('الأداة في فترة تهدئة', 'Invention cooling down'));
+      window.setTimeout(() => setRemoteToast(null), 1800);
+    } else if (res?.reason === 'low_focus') {
+      setRemoteToast(L('التركيز غير كافٍ لتفعيل الاختراع', 'Not enough focus to deploy'));
+      window.setTimeout(() => setRemoteToast(null), 1800);
+    }
+  }, [L, activeInventionIdx, dynamicMetrics.discoveredInventions, refreshSnap]);
+
+  deployInventionRef.current = handleDeployInvention;
+
+  const speakCounterplay = useCallback((text: string, isArabic: boolean) => {
+    try {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = isArabic ? 'ar-SA' : 'en-US';
+      u.rate = 1.05;
+      window.speechSynthesis.speak(u);
+    } catch {
+      // ignore unsupported TTS
+    }
+  }, []);
+
   const handleDuelFinish = useCallback(
     (playerWon: boolean) => {
       const m = matchRef.current;
       const rivalId = duelRivalRef.current;
       setDuelRivalId(null);
       if (!m || !rivalId) return;
+      const snapBefore = m.getSnapshot(null);
       m.resolvePlayerDuel(rivalId, playerWon);
+      const snapAfter = m.getSnapshot(null);
+      persistProfile((prev) => {
+        const res = recordProfileCombatDiagnostics(prev, {
+          won: playerWon,
+          accuracy: playerWon ? 0.9 : 0.48,
+          playerDiscipline: m.activeDiscipline,
+          rivalDiscipline: 'optics',
+          weather: m.weather,
+          inWater: snapBefore.environmentInfo.inWater,
+          elevated: snapBefore.environmentInfo.elevated,
+          overcharged: m.overchargeTimer > 0,
+        });
+        return res.profile;
+      });
+      if (!playerWon && snapAfter.lastCombatReport) {
+        setActiveCoachReport(snapAfter.lastCombatReport);
+      }
       refreshSnap();
     },
-    [refreshSnap],
+    [persistProfile, refreshSnap],
   );
 
   const handleRecallChallengeFinish = useCallback(
@@ -867,11 +1236,20 @@ export default function App() {
     { id: 'solo', ar: 'فردي', en: 'Solo', descAr: '16 مستكشفًا', descEn: '16 Explorers' },
     { id: 'duo', ar: 'ثنائي', en: 'Duo', descAr: '8 فرق ثنائية', descEn: '8 Duos' },
     { id: 'squad', ar: 'رباعي', en: 'Squad', descAr: '4 فرق رباعية', descEn: '4 Squads' },
+    { id: 'survival', ar: 'البقاء المعرفي', en: 'Cognitive Survival', descAr: 'البقاء للأخير', descEn: 'Last Standing' },
+    { id: 'domination', ar: 'السيطرة العلمية', en: 'Scientific Domination', descAr: 'السيطرة على المحطات', descEn: 'Station Control' },
+    { id: 'discovery_race', ar: 'سباق الاكتشاف', en: 'Discovery Race', descAr: 'سباق الكنوز والآثار', descEn: 'Artifact Sprint' },
     { id: 'explore', ar: 'استكشاف', en: 'Explore', descAr: 'تدريب وحرية', descEn: 'Free Roam' },
   ];
 
   const abilities: { slot: 1 | 2 | 3 | 4; key: string; ar: string; en: string; color: string }[] = [
-    { slot: 1, key: '1', ar: 'شعاع المنطق', en: 'Logic Beam', color: 'border-sky-400/60 bg-sky-500/20 text-sky-100' },
+    {
+      slot: 1,
+      key: '1',
+      ar: snapshot?.tacticalMechanic.titleAr ?? 'شعاع المنطق',
+      en: snapshot?.tacticalMechanic.titleEn ?? 'Logic Beam',
+      color: 'border-sky-400/60 bg-sky-500/20 text-sky-100',
+    },
     { slot: 2, key: '2', ar: 'درع المعرفة', en: 'Shield Dome', color: 'border-cyan-400/60 bg-cyan-500/20 text-cyan-100' },
     { slot: 3, key: '3', ar: 'ومضة بصرية', en: 'Optics Flash', color: 'border-amber-400/60 bg-amber-500/20 text-amber-100' },
     { slot: 4, key: '4', ar: 'رافق', en: 'Buddy Boost', color: 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100' },
@@ -921,6 +1299,34 @@ export default function App() {
               </button>
               <button
                 type="button"
+                onClick={() => setShowOnboarding(true)}
+                className="cursor-pointer rounded-lg border border-teal-300 bg-[#062428] px-3 py-2 text-xs font-bold text-teal-100 shadow hover:bg-[#0a363c]"
+              >
+                {L('جولة البداية 🤖', 'Guided Tour 🤖')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowCompetition(true)}
+                className="cursor-pointer rounded-lg border border-amber-300/90 bg-[#241b07] px-3 py-2 text-xs font-bold text-amber-100 shadow hover:bg-[#362809]"
+              >
+                {L('منافسة علمية ⚡', 'Action Duel ⚡')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowDynamicLab(true)}
+                className="cursor-pointer rounded-lg border border-emerald-300/90 bg-[#08261e] px-3 py-2 text-xs font-bold text-emerald-100 shadow hover:bg-[#0d3b2f]"
+              >
+                {L('مختبر ديناميكي 🧪', 'Dynamic Lab 🧪')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPanel('academy')}
+                className="cursor-pointer rounded-lg border border-sky-400/70 bg-[#07141d]/95 px-3 py-2 text-xs font-bold text-sky-200 hover:bg-slate-800"
+              >
+                {L('الأكاديمية والمعركة', 'Academy & Clash')}
+              </button>
+              <button
+                type="button"
                 onClick={() => setPanel('progression')}
                 className="cursor-pointer rounded-lg border border-violet-400/50 bg-[#0b161c]/88 px-3 py-2 text-xs font-bold text-violet-200 hover:bg-slate-800"
               >
@@ -960,8 +1366,8 @@ export default function App() {
           {/* Left/Right Slim Control Wings leaving Hero Pedestal visible! */}
           <div className="flex flex-1 items-center justify-between gap-4 py-3">
             {/* Map & Squad Panel */}
-            <div className="pointer-events-auto hidden w-[260px] flex-col gap-3 rounded-xl border border-teal-300/25 bg-[#0b161c]/88 p-4 shadow-xl md:flex">
-              <div className="text-xs font-bold text-slate-200">
+            <div className="pointer-events-auto hidden w-[256px] flex-col gap-3 rounded-xl border border-teal-300/30 bg-[#071218]/94 p-4 shadow-xl md:flex">
+              <div className="text-xs font-bold text-slate-100">
                 {L('اختيار الخريطة', 'Select Map')}
               </div>
               <div className="flex flex-col gap-2">
@@ -972,8 +1378,8 @@ export default function App() {
                     onClick={() => handleMapSelect(mp.id)}
                     className={`cursor-pointer rounded-lg border p-2.5 text-start transition ${
                       selectedMap === mp.id
-                        ? 'border-teal-400 bg-teal-500/20 text-slate-50'
-                        : 'border-slate-700/70 bg-slate-900/60 text-slate-300 hover:bg-slate-800'
+                        ? 'border-teal-400 bg-[#0c2d31] text-slate-50'
+                        : 'border-slate-700/80 bg-[#0b1822]/92 text-slate-200 hover:bg-slate-800'
                     }`}
                   >
                     <div className="flex items-center justify-between">
@@ -1025,9 +1431,9 @@ export default function App() {
             </div>
 
             {/* Bottom-right Launch Dock */}
-            <div className="pointer-events-auto ms-auto w-full max-w-[300px] rounded-xl border border-teal-300/25 bg-[#0b161c]/90 p-4 shadow-2xl">
+            <div className="pointer-events-auto ms-auto w-full max-w-[292px] rounded-xl border border-teal-300/30 bg-[#071218]/94 p-4 shadow-2xl">
               <div className="mb-2 flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-200">{L('نمط المباراة', 'Match Mode')}</span>
+                <span className="text-xs font-bold text-slate-100">{L('نمط المباراة', 'Match Mode')}</span>
                 <span className="text-[11px] text-teal-300 md:hidden">{selectedMap === 'island' ? L('أرخبيل الأفق', 'Archipelago') : L('مدينة رتقاء', 'Metropolis')}</span>
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -1038,8 +1444,8 @@ export default function App() {
                     onClick={() => setSelectedMode(m.id)}
                     className={`cursor-pointer rounded-lg border px-2.5 py-2 text-start transition ${
                       selectedMode === m.id
-                        ? 'border-teal-400 bg-teal-500/20 text-slate-50'
-                        : 'border-slate-700/70 bg-slate-900/60 text-slate-300 hover:bg-slate-800'
+                        ? 'border-teal-400 bg-[#0c2d31] text-slate-50'
+                        : 'border-slate-700/80 bg-[#0b1822]/92 text-slate-200 hover:bg-slate-800'
                     }`}
                   >
                     <div className="text-xs font-bold">{L(m.ar, m.en)}</div>
@@ -1217,7 +1623,44 @@ export default function App() {
                 {snapshot.xpMultiplier > 1 && (
                   <span className="font-mono-num font-bold text-emerald-300">×{snapshot.xpMultiplier}</span>
                 )}
+                {(() => {
+                  const zone = getZoneAt(snapshot.player.x, snapshot.player.z);
+                  return (
+                    <>
+                      <span className="text-slate-600">·</span>
+                      <span className="font-bold" style={{ color: zone.colorHex }}>
+                        {L(zone.nameAr, zone.nameEn)}
+                      </span>
+                    </>
+                  );
+                })()}
+                <span className="text-slate-600">·</span>
+                <span className="font-mono-num text-amber-200">
+                  T{snapshot.abilityTier.tier}
+                </span>
+                {(() => {
+                  const ev = getWorldEventById(activeWorldEventId);
+                  return (
+                    <>
+                      <span className="text-slate-600">·</span>
+                      <span className="text-sky-200">{ev.icon} {L(ev.nameAr, ev.nameEn)}</span>
+                    </>
+                  );
+                })()}
               </div>
+              {/* Tactical Environment & Squad Synergy Context Strip */}
+              {(snapshot.environmentInfo.tagsEn.length > 0 || snapshot.squadSynergy.distinctRoles > 1) && (
+                <div className="flex flex-wrap items-center gap-2 rounded border border-teal-400/25 bg-[#0b161c]/82 px-2.5 py-1 text-[10px] text-teal-200 shadow">
+                  {snapshot.environmentInfo.tagsEn.length > 0 && (
+                    <span>{L(snapshot.environmentInfo.summaryAr, snapshot.environmentInfo.summaryEn)}</span>
+                  )}
+                  {snapshot.squadSynergy.distinctRoles > 1 && (
+                    <span className="text-sky-300">
+                      · {L(snapshot.squadSynergy.roleBadgeAr, snapshot.squadSynergy.roleBadgeEn)}
+                    </span>
+                  )}
+                </div>
+              )}
 
               {/* Squad Status Strip */}
               {squadMembers.length > 0 && (
@@ -1275,6 +1718,44 @@ export default function App() {
                     {L('تواصل آمن', 'Comms')}
                   </button>
                 )}
+                {snapshot.mode === 'explore' && (
+                  <button
+                    type="button"
+                    onClick={() => worldRef.current?.triggerExploreSparring()}
+                    className={`cursor-pointer rounded border px-2.5 py-1.5 text-xs font-bold transition ${
+                      snapshot.sparringActive
+                        ? 'border-amber-300 bg-amber-400 text-slate-950'
+                        : 'border-amber-400/60 bg-[#0b161c]/90 text-amber-200 hover:bg-amber-500/25'
+                    }`}
+                    title={L('اختبار القتال العلمي المباشر ضد روبوت ذكي', 'Practice live scientific combat vs smart AI')}
+                  >
+                    {snapshot.sparringActive ? L('تدريب قتال نشط', 'Sparring Active') : L('تدريب قتال ذكي', 'Smart Spar')}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowCompetition(true)}
+                  className="cursor-pointer rounded border border-amber-300/80 bg-[#241b07]/95 px-2.5 py-1.5 text-xs font-bold text-amber-100 hover:bg-[#362809]"
+                  title={L('ساحة المنافسات العلمية التفاعلية', 'Interactive Scientific Competition Arena')}
+                >
+                  {L('منافسة علمية ⚡', 'Action Duel ⚡')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowDynamicLab(true)}
+                  className="cursor-pointer rounded border border-emerald-300/80 bg-[#08261e]/95 px-2.5 py-1.5 text-xs font-bold text-emerald-100 hover:bg-[#0d3b2f]"
+                  title={L('المختبر الديناميكي والاكتشافات العلمية', 'Dynamic Lab & Inventions')}
+                >
+                  {L('مختبر 🧪', 'Lab 🧪')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPanel('academy')}
+                  className="cursor-pointer rounded border border-sky-400/60 bg-[#0b161c]/90 px-2.5 py-1.5 text-xs font-bold text-sky-200 hover:bg-slate-800"
+                  title={L('الأكاديمية العلمية والمواجهة المباشرة', 'Scientific Academy & Live Clash')}
+                >
+                  {L('التعليم والمواجهة', 'Academy')}
+                </button>
                 <button
                   type="button"
                   onClick={() => setPanel('progression')}
@@ -1330,8 +1811,8 @@ export default function App() {
           </div>
 
           {/* Crisp Top Compass Bar */}
-          <div className="pointer-events-none absolute top-3 left-1/2 z-10 hidden -translate-x-1/2 flex-col items-center gap-1 lg:flex">
-            <div className="flex items-center gap-3 rounded-lg border border-teal-300/25 bg-[#0b161c]/88 px-4 py-1 text-[11px] font-mono-num shadow">
+          <div className="pointer-events-none absolute top-[54px] left-1/2 z-10 hidden -translate-x-1/2 flex-col items-center gap-1 lg:flex">
+            <div className="flex items-center gap-3 rounded-lg border border-teal-300/25 bg-[#071218]/92 px-4 py-1 text-[11px] font-mono-num shadow">
               <span className="text-slate-500">·</span>
               <span className="font-extrabold text-teal-300">{compass.label}</span>
               <span className="font-bold text-slate-100">{String(compass.deg).padStart(3, '0')}°</span>
@@ -1347,7 +1828,7 @@ export default function App() {
               </span>
             </div>
             {snapshot.nearestRival && (
-              <div className="flex items-center gap-2 rounded-md border border-amber-400/35 bg-[#0b161c]/88 px-3 py-1 text-[10px] shadow">
+              <div className="flex items-center gap-2 rounded-md border border-amber-400/35 bg-[#071218]/92 px-3 py-1 text-[10px] shadow">
                 <span className="font-bold text-slate-100">
                   {L(snapshot.nearestRival.nameAr, snapshot.nearestRival.nameEn)}
                 </span>
@@ -1373,9 +1854,16 @@ export default function App() {
             )}
           </div>
 
-          {/* Floating Combat Callout Toast (Resonance Counter / Perfect Deflect) */}
+          {/* Floating Combat Callout & Synergy Combo Toast */}
+          {snapshot.activeComboBanner && (
+            <div className="pointer-events-none absolute top-[18%] left-1/2 z-20 -translate-x-1/2">
+              <div className="rounded-lg border border-amber-300 bg-[#1a1608]/95 px-4 py-1.5 text-sm font-extrabold text-amber-200 shadow-2xl">
+                {L(snapshot.activeComboBanner.textAr, snapshot.activeComboBanner.textEn)}
+              </div>
+            </div>
+          )}
           {snapshot.combatCallout && (
-            <div className="pointer-events-none absolute top-[22%] left-1/2 z-20 -translate-x-1/2">
+            <div className="pointer-events-none absolute top-[24%] left-1/2 z-20 -translate-x-1/2">
               <div
                 className="rounded-lg border px-4 py-1.5 text-sm font-extrabold tracking-wide shadow-2xl animate-bounce"
                 style={{
@@ -1389,19 +1877,19 @@ export default function App() {
             </div>
           )}
 
-          {/* Event Ticker */}
-          <div className="pointer-events-none absolute top-28 right-44 left-3 z-10 flex max-w-[380px] flex-col gap-1">
+          {/* Event Ticker — safely centered below top bar & compass so nothing overlaps */}
+          <div className="pointer-events-none absolute top-[126px] left-1/2 z-10 hidden w-full max-w-[440px] -translate-x-1/2 flex-col items-center gap-1 px-3 sm:top-[116px] sm:flex">
             {snapshot.events.slice(0, 2).map((ev) => (
               <div
                 key={ev.id}
-                className={`rounded border px-2.5 py-1 text-[11px] font-medium shadow ${
+                className={`rounded border px-3 py-1 text-center text-[11px] font-medium shadow ${
                   ev.kind === 'treasure'
-                    ? 'border-amber-400/50 bg-[#1a1608]/90 text-amber-200'
+                    ? 'border-amber-400/50 bg-[#1a1608]/92 text-amber-200'
                     : ev.kind === 'recall'
-                      ? 'border-emerald-400/50 bg-[#061f16]/90 text-emerald-200'
+                      ? 'border-emerald-400/50 bg-[#061f16]/92 text-emerald-200'
                       : ev.kind === 'zone'
-                        ? 'border-teal-400/50 bg-[#071f1d]/90 text-teal-200'
-                        : 'border-slate-600/50 bg-[#0b161c]/88 text-slate-200'
+                        ? 'border-teal-400/50 bg-[#071f1d]/92 text-teal-200'
+                        : 'border-slate-600/50 bg-[#071218]/92 text-slate-100'
                 }`}
               >
                 {L(ev.textAr, ev.textEn)}
@@ -1433,21 +1921,21 @@ export default function App() {
             </div>
 
             {/* Center Real-Time Scientific Ability Hotbar + Focus/Shield Bars */}
-            <div className="pointer-events-auto mx-auto flex flex-col items-center gap-2 rounded-xl border border-teal-300/25 bg-[#0b161c]/92 px-3 py-2 shadow-xl [@media(max-height:520px)]:gap-1 [@media(max-height:520px)]:px-2 [@media(max-height:520px)]:py-1.5">
+            <div className="pointer-events-auto mx-auto flex max-w-[calc(100vw-118px)] flex-col items-center gap-1.5 rounded-xl border border-teal-300/25 bg-[#071218]/94 px-2.5 py-2 shadow-xl sm:max-w-[78vw] sm:gap-2 sm:px-3 [@media(max-height:520px)]:gap-1 [@media(max-height:520px)]:px-2 [@media(max-height:520px)]:py-1.5">
               {/* Shield & Focus Bars */}
-              <div className="w-full min-w-[260px] space-y-1">
-                <div className="flex items-center justify-between text-[10px] font-mono-num">
-                  <span className="font-semibold text-sky-300">
-                    {L('الدرع', 'Shield')} {Math.round(snapshot.player.shield)}/{snapshot.player.maxShield}
+              <div className="w-full min-w-[200px] space-y-1 sm:min-w-[260px]">
+                <div className="flex items-center justify-between gap-2 text-[10px] font-mono-num">
+                  <span className="whitespace-nowrap font-semibold text-sky-300">
+                    {L('درع', 'SHD')} {Math.round(snapshot.player.shield)}/{snapshot.player.maxShield}
                   </span>
-                  <span className="font-semibold text-slate-300">
+                  <span className="hidden truncate font-semibold text-slate-300 sm:inline">
                     {bpDef ? L(bpDef.nameAr, bpDef.nameEn) : ''}
                     {snapshot.player.swimming ? ` · ${L('سباحة', 'Swim')}` : ''}
                     {snapshot.player.crouching ? ` · ${L('انحناء', 'Crouch')}` : ''}
                     {worldRef.current?.isPlayerClimbing() ? ` · ${L('تسلق', 'Climb')}` : ''}
                   </span>
-                  <span className="font-semibold text-teal-300">
-                    {L('تركيز', 'Focus')} {Math.round(snapshot.player.focus)}/{snapshot.player.maxFocus}
+                  <span className="whitespace-nowrap font-semibold text-teal-300">
+                    {L('تركيز', 'FOC')} {Math.round(snapshot.player.focus)}/{snapshot.player.maxFocus}
                   </span>
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
@@ -1470,8 +1958,117 @@ export default function App() {
                 </div>
               </div>
 
-              {/* 4 Real-Time Scientific Ability Slots (1–4) */}
-              <div className="flex flex-wrap items-center justify-center gap-1.5">
+              {/* Floating Live In-World 3D Physics Rig Controller (no full-screen modal!) */}
+              {nearbyRig && (
+                <div className="mb-1 flex w-full flex-col gap-1.5 rounded-lg border border-emerald-400/50 bg-[#040e15]/95 px-3 py-2 text-[11px] shadow-xl">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className="inline-block h-2.5 w-2.5 rounded-full"
+                        style={{
+                          backgroundColor: `#${nearbyRig.state.colorHex.toString(16).padStart(6, '0')}`,
+                        }}
+                      />
+                      <span className="font-extrabold text-emerald-200">
+                        {L(nearbyRig.def.titleAr, nearbyRig.def.titleEn)}
+                      </span>
+                      {calibratedRigIds.includes(nearbyRig.def.id) && (
+                        <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 text-[9px] font-bold text-emerald-200">
+                          {L('معاير ✓', 'Locked ✓')}
+                        </span>
+                      )}
+                    </div>
+                    <span className="font-mono-num font-bold text-sky-200">
+                      {nearbyRig.state.value}
+                      {nearbyRig.def.unit} → {nearbyRig.state.computedDisplay}
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-slate-300">
+                    {L(nearbyRig.def.promptAr, nearbyRig.def.promptEn)}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="range"
+                      aria-label={L(nearbyRig.def.titleAr, nearbyRig.def.titleEn)}
+                      min={nearbyRig.def.minVal}
+                      max={nearbyRig.def.maxVal}
+                      step={nearbyRig.def.step}
+                      value={nearbyRig.state.value}
+                      onChange={(e) => handleAdjustInWorldRig(nearbyRig.def.id, Number(e.target.value))}
+                      className="h-2 flex-1 cursor-pointer accent-emerald-400"
+                    />
+                    <span
+                      className={`shrink-0 text-[10px] font-bold ${
+                        nearbyRig.state.calibrated
+                          ? 'text-emerald-300'
+                          : nearbyRig.state.overloaded
+                            ? 'text-rose-300'
+                            : 'text-sky-200'
+                      }`}
+                    >
+                      {L(nearbyRig.state.readoutAr, nearbyRig.state.readoutEn)}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Active Synergy Combo Hint + Live Tactical Counterplay Coach */}
+              {(() => {
+                const partners = getSuggestedComboPartners(snapshot.activeDiscipline);
+                const rivalRes = snapshot.nearestRival?.resonance;
+                const rivalDisc: ScientificDiscipline | null =
+                  rivalRes === 'optics'
+                    ? 'optics'
+                    : rivalRes === 'energy'
+                      ? 'electricity'
+                      : rivalRes === 'physics'
+                        ? 'mechanics'
+                        : null;
+                const tip = rivalDisc
+                  ? getLiveCounterplayTip(snapshot.activeDiscipline, rivalDisc, activeWorldEventId)
+                  : null;
+                if (partners.length === 0 && !tip) return null;
+                const p0 = partners[0];
+                const actMeta = DISCIPLINE_META[snapshot.activeDiscipline];
+                const partMeta = p0 ? DISCIPLINE_META[p0.partnerDiscipline] : null;
+                return (
+                  <div className="hidden w-full flex-wrap items-center justify-center gap-2 sm:flex">
+                    {p0 && partMeta && (
+                      <div className="flex items-center gap-1.5 rounded-md border border-teal-500/25 bg-[#0a1d27]/95 px-2 py-0.5 text-[10px] text-teal-200">
+                        <span className="font-bold text-amber-300">T{snapshot.abilityTier.tier}</span>
+                        <span className="text-slate-500">·</span>
+                        <span>{L('دمج:', 'Combo:')}</span>
+                        <span style={{ color: actMeta.colorHex }}>{actMeta.shortIcon}</span>
+                        <span>+</span>
+                        <span style={{ color: partMeta.colorHex }}>{partMeta.shortIcon}</span>
+                        <span className="font-bold text-slate-100">{L(p0.combo.nameAr, p0.combo.nameEn)}</span>
+                      </div>
+                    )}
+                    {tip && (
+                      <div
+                        className={`flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
+                          tip.playerHasAdvantage
+                            ? 'border-emerald-400/45 bg-[#062119]/95 text-emerald-200'
+                            : 'border-amber-400/45 bg-[#221706]/95 text-amber-200'
+                        }`}
+                      >
+                        <span>{L(tip.tipAr, tip.tipEn)}</span>
+                        <button
+                          type="button"
+                          onClick={() => speakCounterplay(lang === 'ar' ? tip.voiceAr : tip.voiceEn, lang === 'ar')}
+                          className="cursor-pointer rounded bg-white/10 px-1 text-[9px] hover:bg-white/20"
+                          title={L('نطق التلميح التكتيكي', 'Speak Tactical Hint')}
+                        >
+                          🔊
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* 4 Real-Time Scientific Ability Slots (1–4) — horizontal scroll on mobile so it never crowds joystick */}
+              <div className="flex w-full flex-nowrap items-center justify-start gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap sm:justify-center sm:overflow-visible sm:pb-0">
                 {abilities.map((ab) => {
                   const cd = snapshot.player.abilityCooldowns[ab.slot - 1];
                   const ready = cd <= 0;
@@ -1482,9 +2079,13 @@ export default function App() {
                       disabled={!ready}
                       onClick={() => {
                         worldRef.current?.fireAbility(ab.slot);
-                        onlineClient.castServerAbility(ab.slot);
+                        onlineClient.castServerAbility(
+                          ab.slot,
+                          undefined,
+                          ab.slot === 1 ? snapshot.activeDiscipline : undefined,
+                        );
                       }}
-                      className={`relative cursor-pointer rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
+                      className={`relative shrink-0 cursor-pointer whitespace-nowrap rounded-lg border px-2 py-1.5 text-[11px] font-bold transition sm:px-2.5 ${
                         ready ? ab.color + ' hover:brightness-125' : 'border-slate-700 bg-slate-900 text-slate-500'
                       }`}
                     >
@@ -1494,11 +2095,34 @@ export default function App() {
                     </button>
                   );
                 })}
+                {/* Active Scientific Tool & Discipline Switcher (Tab) */}
+                {(() => {
+                  const tools = snapshot.player.tools;
+                  const activeItem = tools[Math.min(tools.length - 1, snapshot.activeToolIndex)];
+                  const itemDef = activeItem ? getCatalogItem(activeItem.itemId) : null;
+                  const discMeta = DISCIPLINE_META[snapshot.activeDiscipline];
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => worldRef.current?.cycleActiveTool(1)}
+                      className="shrink-0 cursor-pointer whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition hover:brightness-125"
+                      style={{
+                        borderColor: discMeta.colorHex,
+                        backgroundColor: 'rgba(11, 22, 28, 0.92)',
+                        color: discMeta.colorHex,
+                      }}
+                      title={L('تبديل الأداة العلمية والتخصص القتالي (Tab)', 'Switch Active Tool & Discipline (Tab)')}
+                    >
+                      [Tab] {discMeta.shortIcon}{' '}
+                      {itemDef ? L(itemDef.nameAr, itemDef.nameEn) : L(discMeta.nameAr, discMeta.nameEn)}
+                    </button>
+                  );
+                })()}
                 {/* Active Discipline Resonance Switcher (Q) */}
                 <button
                   type="button"
                   onClick={() => worldRef.current?.cycleResonance()}
-                  className="cursor-pointer rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition hover:brightness-125"
+                  className="shrink-0 cursor-pointer whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition hover:brightness-125"
                   style={{
                     borderColor: RESONANCE_META[snapshot.player.resonance].color,
                     backgroundColor: 'rgba(11, 22, 28, 0.92)',
@@ -1514,7 +2138,7 @@ export default function App() {
                   type="button"
                   disabled={snapshot.labCooldown > 0}
                   onClick={() => setLabOpen(true)}
-                  className={`cursor-pointer rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
+                  className={`shrink-0 cursor-pointer whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
                     snapshot.overchargeTimer > 0
                       ? 'border-amber-300 bg-amber-500/25 text-amber-200'
                       : snapshot.labCooldown > 0
@@ -1536,7 +2160,7 @@ export default function App() {
                   type="button"
                   disabled={snapshot.innovationGauge < 100}
                   onClick={() => worldRef.current?.triggerEurekaPulse()}
-                  className={`cursor-pointer rounded-lg border px-2.5 py-1.5 text-[11px] font-extrabold transition font-mono-num ${
+                  className={`shrink-0 cursor-pointer whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-[11px] font-extrabold transition font-mono-num ${
                     snapshot.innovationGauge >= 100
                       ? 'border-amber-300 bg-amber-400 text-slate-950 shadow-lg hover:bg-amber-300'
                       : 'border-slate-700 bg-slate-900 text-slate-300'
@@ -1553,15 +2177,61 @@ export default function App() {
                     refreshSnap();
                   }}
                   disabled={snapshot.player.shieldCells <= 0 || snapshot.player.shield >= snapshot.player.maxShield}
-                  className="cursor-pointer rounded border border-sky-400/40 bg-slate-800 px-2 py-1.5 text-[10px] font-bold text-sky-200 hover:bg-slate-700 disabled:opacity-40 font-mono-num"
+                  className="shrink-0 cursor-pointer whitespace-nowrap rounded border border-sky-400/40 bg-slate-800 px-2 py-1.5 text-[10px] font-bold text-sky-200 hover:bg-slate-700 disabled:opacity-40 font-mono-num"
                   title={L('استخدام خلية درع', 'Use Shield Cell')}
                 >
                   🛡×{snapshot.player.shieldCells}
                 </button>
                 <button
                   type="button"
+                  onClick={() => worldRef.current?.performDodge()}
+                  className="shrink-0 cursor-pointer whitespace-nowrap rounded border border-emerald-400/50 bg-emerald-900/60 px-2.5 py-1.5 text-[11px] font-bold text-emerald-100 hover:bg-emerald-800"
+                  title={L('مراوغة سريعة (C)', 'Quick Dodge (C)')}
+                >
+                  {L('[C] مراوغة', '[C] Dodge')}
+                </button>
+                {dynamicMetrics.discoveredInventions.length > 0 && (() => {
+                  const invId =
+                    dynamicMetrics.discoveredInventions[
+                      activeInventionIdx % dynamicMetrics.discoveredInventions.length
+                    ];
+                  const fx = getInventionDeployEffect(invId);
+                  if (!fx) return null;
+                  const ready = inventionCooldown <= 0;
+                  return (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={!ready}
+                        onClick={handleDeployInvention}
+                        className={`cursor-pointer whitespace-nowrap rounded border px-2.5 py-1.5 text-[11px] font-extrabold transition ${
+                          ready
+                            ? 'border-amber-300/75 bg-amber-500/25 text-amber-100 hover:bg-amber-500/40'
+                            : 'border-slate-700 bg-slate-900 text-slate-500'
+                        }`}
+                        title={L(`تفعيل ${fx.nameAr} (X)`, `Deploy ${fx.nameEn} (X)`)}
+                      >
+                        [X] {fx.icon} {ready ? L(fx.nameAr, fx.nameEn) : `${inventionCooldown.toFixed(1)}s`}
+                      </button>
+                      {dynamicMetrics.discoveredInventions.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setActiveInventionIdx((i) => (i + 1) % dynamicMetrics.discoveredInventions.length)
+                          }
+                          className="cursor-pointer rounded border border-slate-600 bg-slate-800 px-1.5 py-1.5 text-[10px] font-bold text-slate-200 hover:bg-slate-700"
+                          title={L('تبديل الاختراع الميداني', 'Cycle Active Invention')}
+                        >
+                          ⇄
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
+                <button
+                  type="button"
                   onClick={() => setPanel('inventory')}
-                  className="cursor-pointer rounded bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-100 hover:bg-slate-700"
+                  className="shrink-0 cursor-pointer whitespace-nowrap rounded bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-100 hover:bg-slate-700"
                 >
                   {L(`الحقيبة (${snapshot.player.tools.length})`, `Bag (${snapshot.player.tools.length})`)}
                 </button>
@@ -1572,7 +2242,7 @@ export default function App() {
                       worldRef.current?.toggleVehicle();
                       refreshSnap();
                     }}
-                    className="cursor-pointer rounded bg-sky-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-sky-500"
+                    className="shrink-0 cursor-pointer whitespace-nowrap rounded bg-sky-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-sky-500"
                   >
                     {snapshot.player.inVehicleId
                       ? L('ترجل (V)', 'Exit (V)')
@@ -1621,6 +2291,25 @@ export default function App() {
                     : L('حمل الزميل (G)', 'Carry Teammate (G)')}
                 </button>
               )}
+              {(() => {
+                const st = worldRef.current?.getNearestLabStation();
+                if (!st) return null;
+                return (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAcademyDiscipline(st.discipline);
+                      setAcademyDomain(disciplineToDomain(st.discipline));
+                      setAcademyNodeId(null);
+                      setAcademyTab('tree');
+                      setPanel('academy');
+                    }}
+                    className="cursor-pointer rounded-lg border border-sky-300/70 bg-sky-600/90 px-3.5 py-2 text-xs font-extrabold text-white shadow hover:bg-sky-500"
+                  >
+                    {L(`تجربة: ${st.labelAr} (E)`, `Lab: ${st.labelEn} (E)`)}
+                  </button>
+                );
+              })()}
               {snapshot.nearbyInteract && (
                 <button
                   type="button"
@@ -1741,7 +2430,18 @@ export default function App() {
               </div>
             )}
 
-            <div className="mt-6 flex gap-2.5">
+            {!snapshot.summary.victory && snapshot.lastCombatReport && (
+              <button
+                type="button"
+                data-open-loss-coach="true"
+                onClick={() => setActiveCoachReport(snapshot.lastCombatReport)}
+                className="mt-4 w-full cursor-pointer rounded-lg border border-amber-400/60 bg-amber-500/20 py-2 text-xs font-extrabold text-amber-200 hover:bg-amber-500/30"
+              >
+                {L('عرض تشخيص «رافق» للتعويض والتحسين', 'View Rafeq Post-Match Coaching')}
+              </button>
+            )}
+
+            <div className="mt-5 flex gap-2.5">
               <button
                 type="button"
                 onClick={() => startMatch(snapshot.mode, snapshot.mapId)}
@@ -1903,6 +2603,96 @@ export default function App() {
         );
       })()}
 
+      {/* SCIENTIFIC ACADEMY, KNOWLEDGE TREE, WORKBENCH & LIVE CLASH */}
+      {panel === 'academy' && (
+        <ScientificAcademyModal
+          profile={profile}
+          arabic={arabic}
+          playerX={snapshot?.player.x ?? 0}
+          playerZ={snapshot?.player.z ?? 0}
+          weather={snapshot?.weather ?? 'clear'}
+          initialTab={academyTab}
+          initialDiscipline={academyDiscipline}
+          initialTreeDomain={academyDomain}
+          initialTreeNodeId={academyNodeId}
+          onChangeTier={(tier) => persistProfile((prev) => setLearnerTier(prev, tier))}
+          onCompleteLearningStage={(discipline, stage, accuracy) =>
+            persistProfile((prev) => recordDisciplineLearning(prev, discipline, stage, accuracy).profile)
+          }
+          onCompleteKnowledgeNode={(nodeId, accuracy) => {
+            persistProfile((prev) => completeProfileKnowledgeNode(prev, nodeId, accuracy, true).profile);
+            refreshSnap();
+          }}
+          onCraftCustomTool={(baseItemId, modAId, modBId) => {
+            const res = craftProfileCustomTool(profileRef.current, baseItemId, modAId, modBId, 35);
+            if (res.ok) {
+              persistProfile(() => res.profile);
+              refreshSnap();
+            }
+            return { ok: res.ok, reason: res.reason };
+          }}
+          onSelectActiveCustomTool={(toolId) => {
+            persistProfile((prev) => ({ ...prev, activeCustomToolId: toolId }));
+            refreshSnap();
+          }}
+          onCompleteDynamicAdventure={(xpGain, coinsGain, summaryMsg) => {
+            persistProfile((prev) => ({
+              ...prev,
+              practiceXp: prev.practiceXp + xpGain,
+              coins: prev.coins + coinsGain,
+            }));
+            matchRef.current?.pushEvent('treasure', summaryMsg, summaryMsg, 5.5);
+            refreshSnap();
+          }}
+          onRecordAssist={(discipline) =>
+            persistProfile((prev) => recordDisciplineAssist(prev, discipline))
+          }
+          onClashComplete={(discipline, won, masteryXpGain, coinsGain) =>
+            persistProfile((prev) =>
+              recordScientificClashOutcome(prev, discipline, won, masteryXpGain, coinsGain),
+            )
+          }
+          onFastTravel={(x, z) => {
+            const m = matchRef.current;
+            if (!m) return;
+            const p = m.getPlayer();
+            if (p) {
+              p.x = x;
+              p.z = z;
+              worldRef.current?.snapCameraBehindPlayer();
+              refreshSnap();
+            }
+          }}
+          onClose={() => {
+            setPanel('none');
+            setAcademyTab('tree');
+          }}
+        />
+      )}
+
+      {/* POST-LOSS SMART TUTOR & WEAKNESS COACH */}
+      {activeCoachReport && (
+        <PostLossCoachModal
+          report={activeCoachReport}
+          profile={profile}
+          arabic={arabic}
+          onPracticeInTree={(domId, nodeId) => {
+            setActiveCoachReport(null);
+            setAcademyDomain(domId);
+            setAcademyNodeId(nodeId);
+            setAcademyTab('tree');
+            setPanel('academy');
+          }}
+          onRematch={() => {
+            setActiveCoachReport(null);
+            if (snapshot?.phase === 'ended') {
+              startMatch(snapshot.mode, snapshot.mapId);
+            }
+          }}
+          onClose={() => setActiveCoachReport(null)}
+        />
+      )}
+
       {/* PLAYER HOME & ACHIEVEMENT ROOM */}
       {panel === 'home' && (
         <PlayerHomeModal
@@ -2020,6 +2810,36 @@ export default function App() {
           onRequestFullscreen={handleRequestFullscreen}
           onToggleLang={handleToggleLang}
           onClose={() => setPanel('none')}
+        />
+      )}
+
+      {showOnboarding && (
+        <OnboardingGuidedModal
+          arabic={arabic}
+          onClose={() => setShowOnboarding(false)}
+          onComplete={handleCompleteOnboarding}
+        />
+      )}
+
+      {showCompetition && (
+        <InteractiveCompetitionModal
+          initialTier={profile.learnerTier}
+          arabic={arabic}
+          onTierChange={(tier) => persistProfile((prev) => setLearnerTier(prev, tier))}
+          onRoundScored={handleCompetitionRoundScored}
+          onClose={() => setShowCompetition(false)}
+        />
+      )}
+
+      {showDynamicLab && (
+        <DynamicLabEncounterModal
+          arabic={arabic}
+          activeEvent={getWorldEventById(activeWorldEventId)}
+          metrics={dynamicMetrics}
+          onSelectWorldEvent={handleSelectWorldEvent}
+          onControlVerified={handleControlVerified}
+          onInventionUnlocked={handleInventionUnlocked}
+          onClose={() => setShowDynamicLab(false)}
         />
       )}
     </div>
