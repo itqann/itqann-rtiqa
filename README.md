@@ -49,8 +49,14 @@ npm run build:server
 # 5. Structure & preserved Unity migration package validation
 npm run validate:structure
 
-# 6. Authoritative multiplayer, anti-cheat, reconnect & stress tests (11/11)
+# 6. Authoritative multiplayer, anti-cheat, reconnect & stress tests (13/13)
 npm run test:multiplayer
+
+# 7. Pure domain, LOD, asset manifest & anti-cheat unit tests (91/91)
+npx --yes tsx --test tests/*.test.ts
+
+# 8. Live 2-player scientific combat & fairness check (8/8, requires dev/prod server on :3000)
+node tests/verify_two_player_combat.mjs
 ```
 
 GitHub Actions (`.github/workflows/quality-security.yml`) runs these checks on pushes and pull requests alongside **CodeQL (`actions`, `javascript-typescript`)** using `security-extended` queries.
@@ -61,6 +67,8 @@ See [Android Capacitor Build Guide](docs/ANDROID_CAPACITOR_BUILD.md). Production
 
 ## Documentation
 
+- [Engineering Handoff & Operations Guide](docs/ENGINEERING_HANDOFF.md)
+- [3D Asset Licenses (CC0-1.0)](docs/ASSET_LICENSES.md)
 - [Game Vision](docs/GAME_VISION.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Rtiqa Backend Integration](docs/INTEGRATION.md)

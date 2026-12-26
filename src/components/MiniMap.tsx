@@ -9,6 +9,7 @@ import {
   RIVER_Z_CENTER,
   TRAIN_LOOP_HALF_X,
   TRAIN_LOOP_HALF_Z,
+  WORLD_SKYTRAIN_STATIONS,
 } from '../world/cityLayout';
 
 interface MiniMapProps {
@@ -71,6 +72,17 @@ export function MiniMap({ snapshot, arabic, onOpenFullMap }: MiniMapProps) {
     ctx.fillRect(0, toY(-21) - 2, size, 4);
     ctx.fillRect(toX(-22.5) - 2, 0, 4, size);
     ctx.fillRect(toX(22.5) - 2, 0, 4, size);
+    // Outer regional avenues & beltways
+    ctx.fillRect(toX(-84) - 1.5, 0, 3, size);
+    ctx.fillRect(toX(84) - 1.5, 0, 3, size);
+    ctx.fillRect(toX(-116), toY(-70) - 1.5, 232 * scale, 3);
+    ctx.fillRect(toX(-116), toY(72) - 1.5, 232 * scale, 3);
+
+    // 4 Sky-Train Station Platforms
+    ctx.fillStyle = '#0ea5e9';
+    for (const st of WORLD_SKYTRAIN_STATIONS) {
+      ctx.fillRect(toX(st.x) - 2.5, toY(st.z) - 2.5, 5, 5);
+    }
 
     ctx.fillStyle = 'rgba(226, 232, 240, 0.32)';
     for (const d of DISTRICTS) {

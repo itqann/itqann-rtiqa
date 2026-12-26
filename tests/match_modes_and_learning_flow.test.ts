@@ -125,9 +125,9 @@ test('Geometry shapes & Color mixing synthesis validation', async () => {
   assert.ok(green?.mixRecipeAr?.includes('أصفر'));
 });
 
-test('City Layout: Virtual Academy mentors and teachers populated', async () => {
+test('City Layout: Virtual Academy mentors, teachers, merchants, and scholars populated', async () => {
   const { WORLD_NPCS } = await import('../src/world/cityLayout');
-  assert.equal(WORLD_NPCS.length, 8);
+  assert.ok(WORLD_NPCS.length >= 10);
   const teacher = WORLD_NPCS.find((n) => n.id === 'npc-teacher-noura');
   assert.ok(teacher, 'npc-teacher-noura should exist in WORLD_NPCS');
   assert.equal(teacher.role, 'mentor');
@@ -135,4 +135,7 @@ test('City Layout: Virtual Academy mentors and teachers populated', async () => 
   const astronomer = WORLD_NPCS.find((n) => n.id === 'npc-optics-rayan');
   assert.ok(astronomer, 'npc-optics-rayan should exist in WORLD_NPCS');
   assert.equal(astronomer.challengeKind, 'optics');
+
+  assert.ok(WORLD_NPCS.some((n) => n.id === 'npc-merchant-souq'));
+  assert.ok(WORLD_NPCS.some((n) => n.id === 'npc-scholar-obs'));
 });

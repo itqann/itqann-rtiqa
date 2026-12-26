@@ -10,6 +10,10 @@ interface SettingsModalProps {
   audioMuted: boolean;
   touchScale: number;
   touchOpacity: number;
+  touchHandedness?: 'right' | 'left';
+  touchActionOffsetX?: number;
+  touchActionOffsetY?: number;
+  aimAssistStrength?: number;
   cameraSensitivity: number;
   arabic: boolean;
   onDifficultyChange?: (d: DifficultyLevel) => void;
@@ -19,6 +23,10 @@ interface SettingsModalProps {
   onToggleAudio: () => void;
   onTouchScaleChange: (s: number) => void;
   onTouchOpacityChange: (o: number) => void;
+  onTouchHandednessChange?: (h: 'right' | 'left') => void;
+  onTouchActionOffsetChange?: (x: number, y: number) => void;
+  onAimAssistChange?: (a: number) => void;
+  onOpenOnboarding?: () => void;
   onCameraSensitivityChange: (c: number) => void;
   onRequestFullscreen: () => void;
   onToggleLang: () => void;
@@ -33,6 +41,10 @@ export function SettingsModal({
   audioMuted,
   touchScale,
   touchOpacity,
+  touchHandedness = 'right',
+  touchActionOffsetX = 0,
+  touchActionOffsetY = 0,
+  aimAssistStrength = 0.55,
   cameraSensitivity,
   arabic,
   onDifficultyChange,
@@ -42,6 +54,10 @@ export function SettingsModal({
   onToggleAudio,
   onTouchScaleChange,
   onTouchOpacityChange,
+  onTouchHandednessChange,
+  onTouchActionOffsetChange,
+  onAimAssistChange,
+  onOpenOnboarding,
   onCameraSensitivityChange,
   onRequestFullscreen,
   onToggleLang,
@@ -233,6 +249,74 @@ export function SettingsModal({
               />
               <span className="w-10 text-end font-mono-num">{Math.round(cameraSensitivity * 100)}%</span>
             </label>
+            {onAimAssistChange && (
+              <label className="flex items-center justify-between gap-3 text-[11px] text-slate-300">
+                <span>{arabic ? 'مساعدة التصويب العادلة' : 'Fair Aim Assist'}</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={aimAssistStrength}
+                  onChange={(e) => onAimAssistChange(Number(e.target.value))}
+                  className="flex-1 accent-emerald-400"
+                />
+                <span className="w-10 text-end font-mono-num">{Math.round(aimAssistStrength * 100)}%</span>
+              </label>
+            )}
+            {onTouchHandednessChange && (
+              <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-slate-300">
+                <span>{arabic ? 'تبديل مواضع التحكم (لليمين/اليسار)' : 'Mobile Layout Handedness'}</span>
+                <div className="flex gap-1">
+                  <button
+                    type="button"
+                    onClick={() => onTouchHandednessChange('right')}
+                    className={`cursor-pointer rounded px-2.5 py-1 text-[10px] font-bold ${
+                      touchHandedness === 'right' ? 'bg-teal-400 text-slate-950' : 'bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    {arabic ? 'قياسي' : 'Right'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onTouchHandednessChange('left')}
+                    className={`cursor-pointer rounded px-2.5 py-1 text-[10px] font-bold ${
+                      touchHandedness === 'left' ? 'bg-teal-400 text-slate-950' : 'bg-slate-800 text-slate-300'
+                    }`}
+                  >
+                    {arabic ? 'أعسر' : 'Left'}
+                  </button>
+                </div>
+              </div>
+            )}
+            {onTouchActionOffsetChange && (
+              <div className="grid grid-cols-2 gap-2 pt-0.5">
+                <label className="flex items-center gap-1.5 text-[10px] text-slate-300">
+                  <span className="whitespace-nowrap">{arabic ? 'إزاحة X' : 'Offset X'}</span>
+                  <input
+                    type="range"
+                    min={-40}
+                    max={40}
+                    step={4}
+                    value={touchActionOffsetX}
+                    onChange={(e) => onTouchActionOffsetChange(Number(e.target.value), touchActionOffsetY)}
+                    className="w-full accent-amber-400"
+                  />
+                </label>
+                <label className="flex items-center gap-1.5 text-[10px] text-slate-300">
+                  <span className="whitespace-nowrap">{arabic ? 'إزاحة Y' : 'Offset Y'}</span>
+                  <input
+                    type="range"
+                    min={-20}
+                    max={40}
+                    step={4}
+                    value={touchActionOffsetY}
+                    onChange={(e) => onTouchActionOffsetChange(touchActionOffsetX, Number(e.target.value))}
+                    className="w-full accent-amber-400"
+                  />
+                </label>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-3 gap-2">
@@ -260,6 +344,19 @@ export function SettingsModal({
               {arabic ? 'English' : 'العربية'}
             </button>
           </div>
+
+          {onOpenOnboarding && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenOnboarding();
+              }}
+              className="w-full cursor-pointer rounded-lg border border-teal-400/40 bg-teal-500/15 py-2 text-xs font-bold text-teal-200 hover:bg-teal-500/25"
+            >
+              🎓 {arabic ? 'إعادة جولة البداية السريعة' : 'Replay First-Time Guide'}
+            </button>
+          )}
 
           <div className="space-y-1 rounded-lg border border-slate-700/60 bg-slate-900/50 p-3 text-[11px] text-slate-300">
             <div className="font-semibold text-slate-100">

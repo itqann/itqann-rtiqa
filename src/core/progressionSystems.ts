@@ -730,6 +730,9 @@ export const FAST_TRAVEL_POINTS: readonly FastTravelPoint[] = [
   { id: 'ft-waterfall', nameAr: 'الشلال والغابة', nameEn: 'Waterfall & Forest', x: -46, z: -66, color: '#0ea5e9' },
   { id: 'ft-harbor', nameAr: 'الميناء والشاطئ', nameEn: 'Harbor & Beach', x: -44, z: 3.5, color: '#22d3ee' },
   { id: 'ft-sabaean', nameAr: 'واحة سبأ الأثرية', nameEn: 'Sabaean Oasis', x: 54, z: 54, color: '#fbbf24' },
+  { id: 'ft-clinic', nameAr: 'المستشفى العلمي', nameEn: 'Medical Clinic', x: -64, z: -26, color: '#ec4899' },
+  { id: 'ft-farm', nameAr: 'وادي الرياضيات والمزرعة', nameEn: 'Math Valley & Farm', x: 80, z: -4, color: '#10b981' },
+  { id: 'ft-factory', nameAr: 'المصنع البيئي النظيف', nameEn: 'Harbor Eco-Factory', x: -94, z: 24, color: '#38bdf8' },
 ];
 
 export function getNpcScheduleActivity(timeOfDay: number, arabic: boolean): { label: string; slot: 'morning' | 'noon' | 'afternoon' | 'evening' } {

@@ -1,22 +1,41 @@
 import { useState } from 'react';
+import { OUTFIT_OPTIONS, OutfitStyleId } from '../core/catalog';
+import { DifficultyLevel } from '../core/challenges';
 import { ScientificDiscipline } from '../core/scientificCombatEngine';
+import { DISCIPLINE_PLAYSTYLES } from '../core/combatStrategyEngine';
 
 interface OnboardingGuidedModalProps {
   arabic: boolean;
+  initialOutfit?: OutfitStyleId;
+  initialJacketColor?: string;
+  initialDifficulty?: DifficultyLevel;
+  onSelectLang?: (arabic: boolean) => void;
+  onSelectAppearance?: (patch: { outfitStyle?: OutfitStyleId; jacketColor?: string }) => void;
+  onSelectDifficulty?: (d: DifficultyLevel) => void;
   onClose: () => void;
   onComplete: (doctrine: ScientificDiscipline, destination: 'school' | 'battle' | 'world') => void;
 }
 
-export function OnboardingGuidedModal({ arabic, onClose, onComplete }: OnboardingGuidedModalProps) {
+const JACKET_CHOICES = ['#1f6f7e', '#0ea5e9', '#10b981', '#d97706', '#6366f1', '#e11d48'] as const;
+
+export function OnboardingGuidedModal({
+  arabic,
+  initialOutfit = 'explorer-jacket',
+  initialJacketColor = '#1f6f7e',
+  initialDifficulty = 'scholar',
+  onSelectLang,
+  onSelectAppearance,
+  onSelectDifficulty,
+  onClose,
+  onComplete,
+}: OnboardingGuidedModalProps) {
   const L = (ar: string, en: string) => (arabic ? ar : en);
-  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const [step, setStep] = useState<1 | 2 | 3>(1);
   const [chosenDoctrine, setChosenDoctrine] = useState<ScientificDiscipline>('electricity');
-  const [testedItems, setTestedItems] = useState<{ letter: boolean; number: boolean; shape: boolean }>({
-    letter: false,
-    number: false,
-    shape: false,
-  });
-  const [chargeSimulated, setChargeSimulated] = useState(false);
+  const [outfit, setOutfit] = useState<OutfitStyleId>(initialOutfit);
+  const [jacketColor, setJacketColor] = useState<string>(initialJacketColor);
+  const [difficulty, setDifficulty] = useState<DifficultyLevel>(initialDifficulty);
+  const [testedSound, setTestedSound] = useState(false);
 
   const speakText = (text: string) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -24,91 +43,200 @@ export function OnboardingGuidedModal({ arabic, onClose, onComplete }: Onboardin
       window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text);
       u.lang = arabic ? 'ar-SA' : 'en-US';
-      u.rate = 0.88;
+      u.rate = 0.94;
       window.speechSynthesis.speak(u);
     } catch {
       // ignore TTS error
     }
   };
 
-  const handleFinish = (dest: 'school' | 'battle' | 'world') => {
-    onComplete(chosenDoctrine, dest);
-  };
+  const activeStyle = DISCIPLINE_PLAYSTYLES[chosenDoctrine];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#050c12]/92 p-4">
-      <div className="relative w-full max-w-xl overflow-hidden rounded-2xl border border-teal-400/40 bg-gradient-to-b from-[#0e2130] to-[#08131e] p-6 text-slate-100 shadow-2xl">
-        {/* Header with Steps */}
+    <div
+      data-testid="onboarding-modal"
+      dir={arabic ? 'rtl' : 'ltr'}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#050c12]/88 p-3 sm:p-4"
+    >
+      <div className="relative max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-teal-400/40 bg-gradient-to-b from-[#0e2130] to-[#08131e] p-5 text-slate-100 shadow-2xl">
+        {/* Header */}
         <div className="flex items-center justify-between border-b border-teal-500/20 pb-3">
-          <div className="flex items-center gap-2">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-500 text-slate-950 font-black text-lg">
-              🤖
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-500 text-lg font-black text-slate-950">
+              🎓
             </span>
             <div>
-              <h2 className="text-sm font-black text-teal-200">
-                {L('رحلة البداية التفاعلية مع «رافق»', 'Interactive Onboarding with Rafeq')}
+              <h2 className="text-sm font-black text-teal-100">
+                {L('انطلاقتك الأولى في رتقاء', 'Welcome to Rtiqa World')}
               </h2>
               <p className="text-[11px] text-slate-400">
-                {L(`المرحلة ${step} من 4`, `Step ${step} of 4`)}
+                {L(`خطوة ${step} من 3 · بدون تعقيد أو إعلانات`, `Step ${step} of 3 · Zero clutter, pure play`)}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="cursor-pointer rounded-lg bg-slate-800/80 px-2.5 py-1 text-xs text-slate-400 hover:text-white"
+            aria-label={L('تخطي الجولة', 'Skip onboarding')}
+            className="cursor-pointer rounded-lg bg-slate-800/80 px-2.5 py-1 text-xs text-slate-300 hover:bg-slate-700 hover:text-white"
           >
-            ✕
+            {L('تخطي ✕', 'Skip ✕')}
           </button>
         </div>
 
-        {/* Step 1: Welcome & Doctrine Selection */}
+        {/* Step Indicator */}
+        <div className="mt-3 grid grid-cols-3 gap-1.5">
+          {[1, 2, 3].map((n) => (
+            <div
+              key={n}
+              className={`h-1.5 rounded-full transition-colors ${
+                step >= n ? 'bg-teal-400' : 'bg-slate-800'
+              }`}
+            />
+          ))}
+        </div>
+
+        {/* Step 1: Language + Character Appearance + Learning Level */}
         {step === 1 && (
           <div className="mt-4 space-y-4">
-            <div className="flex items-center gap-3 rounded-xl bg-teal-950/40 border border-teal-500/30 p-3.5">
-              <span className="text-3xl animate-bounce">👋</span>
-              <div className="text-xs leading-relaxed text-teal-100">
-                <p className="font-bold">
-                  {L('أهلًا بك يا بطل في عالم رتقاء! أنا رافق، مرشدك العلمي الآلي.', 'Welcome champion to Rtiqa World! I am Rafeq, your science mentor.')}
-                </p>
-                <p className="text-teal-300 mt-1">
-                  {L('هنا لا تفوز بالضغط العشوائي، بل بالمعرفة الحقيقية والتجارب الذكية!', 'Here you triumph not by button mashing, but by real knowledge and clever science!')}
-                </p>
+            {/* Language */}
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-700/70 bg-slate-900/70 p-2.5">
+              <span className="text-xs font-bold text-slate-200">
+                {L('اختر لغتك', 'Choose Language')}
+              </span>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onSelectLang?.(true)}
+                  className={`cursor-pointer rounded-lg px-3 py-1 text-xs font-bold transition ${
+                    arabic ? 'bg-teal-400 text-slate-950' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  العربية
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSelectLang?.(false)}
+                  className={`cursor-pointer rounded-lg px-3 py-1 text-xs font-bold transition ${
+                    !arabic ? 'bg-teal-400 text-slate-950' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  English
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  speakText(
-                    L(
-                      'أهلًا بك يا بطل في عالم رتقاء! أنا رافق، مرشدك العلمي الآلي. هنا المعرفة الحقيقية هي سر قوتك!',
-                      'Welcome to Rtiqa World! Knowledge is your greatest power in our scientific battles.',
-                    ),
-                  )
-                }
-                className="cursor-pointer shrink-0 rounded-lg bg-teal-400 px-2.5 py-1.5 text-xs font-black text-slate-950 hover:bg-teal-300"
-              >
-                🔊 {L('استمع', 'Listen')}
-              </button>
             </div>
 
+            {/* Character Outfit & Color */}
+            <div className="space-y-2 rounded-xl border border-slate-700/70 bg-slate-900/60 p-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-200">
+                  {L('شخصيتك ومظهرك', 'Character & Outfit')}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {JACKET_CHOICES.map((hex) => (
+                    <button
+                      key={hex}
+                      type="button"
+                      aria-label={hex}
+                      onClick={() => {
+                        setJacketColor(hex);
+                        onSelectAppearance?.({ jacketColor: hex });
+                      }}
+                      className={`h-5 w-5 cursor-pointer rounded-full border-2 transition ${
+                        jacketColor === hex ? 'scale-110 border-white' : 'border-slate-700'
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                {OUTFIT_OPTIONS.slice(0, 3).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setOutfit(opt.id);
+                      onSelectAppearance?.({ outfitStyle: opt.id });
+                    }}
+                    className={`cursor-pointer rounded-lg border px-2 py-2 text-[11px] font-bold transition ${
+                      outfit === opt.id
+                        ? 'border-teal-300 bg-teal-500/20 text-teal-100'
+                        : 'border-slate-700 bg-slate-950/70 text-slate-300 hover:border-slate-500'
+                    }`}
+                  >
+                    {L(opt.nameAr, opt.nameEn)}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Learning Level */}
+            <div className="space-y-2">
+              <span className="text-xs font-bold text-slate-200">
+                {L('مستوى التحدي العلمي (يمكن تغييره لاحقًا):', 'Educational Level (Change Anytime):')}
+              </span>
+              <div className="grid grid-cols-3 gap-2">
+                {([
+                  { id: 'explorer', icon: '🌱', ar: 'مستكشف', en: 'Explorer', subAr: '7–11 · من الصفر', subEn: '7–11 · Foundations' },
+                  { id: 'scholar', icon: '🔬', ar: 'باحث', en: 'Scholar', subAr: '12–16 · تطبيقي', subEn: '12–16 · Applied' },
+                  { id: 'master', icon: '🚀', ar: 'خبير', en: 'Master', subAr: '17+ · تنافسي', subEn: '17+ · Competitive' },
+                ] as const).map((lvl) => (
+                  <button
+                    key={lvl.id}
+                    type="button"
+                    onClick={() => {
+                      setDifficulty(lvl.id);
+                      onSelectDifficulty?.(lvl.id);
+                    }}
+                    className={`cursor-pointer rounded-xl border p-2.5 text-center transition ${
+                      difficulty === lvl.id
+                        ? 'border-emerald-300 bg-emerald-500/20 text-emerald-100'
+                        : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <div className="text-lg">{lvl.icon}</div>
+                    <div className="mt-0.5 text-xs font-extrabold">{L(lvl.ar, lvl.en)}</div>
+                    <div className="text-[10px] text-slate-400">{L(lvl.subAr, lvl.subEn)}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                data-testid="onboarding-next-1"
+                onClick={() => setStep(2)}
+                className="cursor-pointer rounded-xl bg-teal-400 px-5 py-2.5 text-xs font-black text-slate-950 transition hover:bg-teal-300"
+              >
+                {L('التالي: أسلوب لعبك والتحكم ➔', 'Next: Playstyle & Controls ➔')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Step 2: Science Playstyle + Hands-On Controls & Smart Tutor Preview */}
+        {step === 2 && (
+          <div className="mt-4 space-y-3.5">
             <div>
-              <label className="text-xs font-bold text-slate-300">
-                {L('اختر شغفك العلمي المفضل للبدء به:', 'Pick your primary science interest to start:')}
-              </label>
+              <span className="text-xs font-bold text-slate-200">
+                {L('اختر تخصصك التكتيكي للانطلاق:', 'Pick Your Starting Tactical Discipline:')}
+              </span>
               <div className="mt-2 grid grid-cols-2 gap-2">
                 {([
-                  { id: 'electricity', icon: '⚡', ar: 'الكهرباء والطاقة', en: 'Electricity & Energy' },
-                  { id: 'optics', icon: '🌈', ar: 'البصريات والضوء', en: 'Optics & Light' },
-                  { id: 'chemistry', icon: '⚗️', ar: 'الكيمياء والتفاعلات', en: 'Chemistry & Reactions' },
-                  { id: 'language_logic', icon: '💻', ar: 'البرمجة واللغات والمنطق', en: 'Code & Logic' },
+                  { id: 'electricity', icon: '⚡', ar: 'الكهرباء', en: 'Electricity' },
+                  { id: 'optics', icon: '🌈', ar: 'البصريات', en: 'Optics' },
+                  { id: 'chemistry', icon: '⚗️', ar: 'الكيمياء', en: 'Chemistry' },
+                  { id: 'mechanics', icon: '⚙️', ar: 'الميكانيكا', en: 'Mechanics' },
                 ] as const).map((d) => (
                   <button
                     key={d.id}
                     type="button"
                     onClick={() => setChosenDoctrine(d.id)}
-                    className={`flex items-center gap-2 rounded-xl border p-2.5 text-xs font-bold transition cursor-pointer ${
+                    className={`flex cursor-pointer items-center gap-2 rounded-xl border p-2.5 text-xs font-bold transition ${
                       chosenDoctrine === d.id
-                        ? 'border-amber-300 bg-amber-400/20 text-amber-200 shadow-md'
+                        ? 'border-amber-300 bg-amber-400/20 text-amber-100'
                         : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
                     }`}
                   >
@@ -117,87 +245,48 @@ export function OnboardingGuidedModal({ arabic, onClose, onComplete }: Onboardin
                   </button>
                 ))}
               </div>
+              <div className="mt-2 rounded-lg border border-sky-400/30 bg-sky-950/35 px-3 py-2 text-[11px] text-sky-100">
+                <span className="font-extrabold">{L(activeStyle.roleLabelAr, activeStyle.roleLabelEn)}: </span>
+                {L(activeStyle.signatureAr, activeStyle.signatureEn)}
+              </div>
             </div>
 
-            <div className="flex justify-end pt-2">
-              <button
-                type="button"
-                onClick={() => setStep(2)}
-                className="cursor-pointer rounded-xl bg-teal-400 px-5 py-2 text-xs font-black text-slate-950 hover:bg-teal-300 transition"
-              >
-                {L('التالي: جرّب الحواس والصوت ➔', 'Next: Sensory Phonics ➔')}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Step 2: Sensory Touch & Phonics */}
-        {step === 2 && (
-          <div className="mt-4 space-y-4">
-            <p className="text-xs text-slate-300 leading-relaxed">
-              {L(
-                'المعرفة تبدأ بلمسة وصوت! انقر على البطاقات الثلاث لتنشيط رادار الاكتشاف وسماع نطقها:',
-                'Knowledge starts with touch and sound! Tap all 3 cards to activate discovery radar:',
-              )}
-            </p>
-
-            <div className="grid grid-cols-3 gap-3">
-              {/* Card 1: Letter */}
+            {/* Compact Controls & Smart Tutor Cue */}
+            <div className="grid grid-cols-2 gap-2 text-[11px]">
+              <div className="rounded-lg border border-slate-700/70 bg-slate-950/75 p-2.5">
+                <div className="font-extrabold text-teal-200">{L('التحكم السريع', 'Quick Controls')}</div>
+                <div className="mt-1 text-slate-300">
+                  {L('WASD / العصا · Space قفز · C مراوغة · Z تمويه ساتر', 'WASD / Stick · Space Jump · C Dodge · Z Cover')}
+                </div>
+              </div>
               <button
                 type="button"
                 onClick={() => {
-                  setTestedItems((s) => ({ ...s, letter: true }));
-                  speakText(L('ألف.. أرنب.. استكشاف!', 'A... Alpha... Science!'));
+                  setTestedSound(true);
+                  speakText(
+                    L(
+                      'مرحبًا! اضغط B في أي وقت لاستدعاء المعلم الذكي رافق دون إجابات جاهزة.',
+                      'Press B anytime to summon Rafeq Smart Tutor for guided hints without spoilers.',
+                    ),
+                  );
                 }}
-                className={`flex flex-col items-center justify-center rounded-xl border p-3 text-center transition cursor-pointer ${
-                  testedItems.letter
-                    ? 'border-emerald-400 bg-emerald-950/40 text-emerald-200'
-                    : 'border-sky-400/50 bg-slate-900 text-sky-200 hover:bg-sky-950/30'
+                className={`cursor-pointer rounded-lg border p-2.5 text-start transition ${
+                  testedSound
+                    ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100'
+                    : 'border-sky-400/40 bg-sky-500/15 text-sky-100 hover:bg-sky-500/25'
                 }`}
               >
-                <span className="text-2xl font-black">أ</span>
-                <span className="text-[11px] font-bold mt-1">{L('الحروف والنطق', 'Letters')}</span>
-                <span className="text-[10px] text-slate-400">{testedItems.letter ? '✓ تم' : '🔊 انقر'}</span>
-              </button>
-
-              {/* Card 2: Number */}
-              <button
-                type="button"
-                onClick={() => {
-                  setTestedItems((s) => ({ ...s, number: true }));
-                  speakText(L('خمسة مكعبات طاقة مشحونة!', 'Five energy cubes charged!'));
-                }}
-                className={`flex flex-col items-center justify-center rounded-xl border p-3 text-center transition cursor-pointer ${
-                  testedItems.number
-                    ? 'border-emerald-400 bg-emerald-950/40 text-emerald-200'
-                    : 'border-amber-400/50 bg-slate-900 text-amber-200 hover:bg-amber-950/30'
-                }`}
-              >
-                <span className="text-2xl font-black">5</span>
-                <span className="text-[11px] font-bold mt-1">{L('الأرقام والعدّ', 'Numbers')}</span>
-                <span className="text-[10px] text-slate-400">{testedItems.number ? '✓ تم' : '🔊 انقر'}</span>
-              </button>
-
-              {/* Card 3: Shape */}
-              <button
-                type="button"
-                onClick={() => {
-                  setTestedItems((s) => ({ ...s, shape: true }));
-                  speakText(L('الشكل السداسي.. أمتن درع دفاعي نانوي!', 'Hexagon.. strongest nanoshield!'));
-                }}
-                className={`flex flex-col items-center justify-center rounded-xl border p-3 text-center transition cursor-pointer ${
-                  testedItems.shape
-                    ? 'border-emerald-400 bg-emerald-950/40 text-emerald-200'
-                    : 'border-teal-400/50 bg-slate-900 text-teal-200 hover:bg-teal-950/30'
-                }`}
-              >
-                <span className="text-2xl font-black">⬡</span>
-                <span className="text-[11px] font-bold mt-1">{L('الأشكال والهندسة', 'Shapes')}</span>
-                <span className="text-[10px] text-slate-400">{testedItems.shape ? '✓ تم' : '🔊 انقر'}</span>
+                <div className="font-extrabold">
+                  {testedSound ? '✓ ' : '🔊 '}
+                  {L('جرّب المعلم الذكي [B]', 'Hear Rafeq Tutor [B]')}
+                </div>
+                <div className="mt-1 text-[10px] opacity-85">
+                  {L('انقر لسماع إرشاد صوتي فوري', 'Tap for instant voice cue')}
+                </div>
               </button>
             </div>
 
-            <div className="flex justify-between items-center pt-2">
+            <div className="flex items-center justify-between pt-1">
               <button
                 type="button"
                 onClick={() => setStep(1)}
@@ -207,67 +296,67 @@ export function OnboardingGuidedModal({ arabic, onClose, onComplete }: Onboardin
               </button>
               <button
                 type="button"
+                data-testid="onboarding-next-2"
                 onClick={() => setStep(3)}
-                className="cursor-pointer rounded-xl bg-teal-400 px-5 py-2 text-xs font-black text-slate-950 hover:bg-teal-300 transition"
+                className="cursor-pointer rounded-xl bg-teal-400 px-5 py-2.5 text-xs font-black text-slate-950 transition hover:bg-teal-300"
               >
-                {L('التالي: تحويل العلم إلى قوة ➔', 'Next: Science Powers Combat ➔')}
+                {L('التالي: اختر وجهتك الأولى ➔', 'Next: Launch Destination ➔')}
               </button>
             </div>
           </div>
         )}
 
-        {/* Step 3: Science Powers Combat Demo */}
+        {/* Step 3: Launch Directly Into World / School / Battle */}
         {step === 3 && (
           <div className="mt-4 space-y-4">
-            <div className="rounded-xl border border-sky-400/30 bg-slate-900/80 p-3.5 space-y-2">
-              <h4 className="text-xs font-black text-sky-200">
-                {L('كيف يتحول تعلمك إلى تفوق وقتال حقيقي؟', 'How Knowledge Becomes Combat Supremacy')}
-              </h4>
-              <p className="text-xs text-slate-300 leading-relaxed">
+            <div className="rounded-xl border border-amber-400/35 bg-gradient-to-r from-amber-500/15 to-teal-500/15 p-3.5 text-center">
+              <div className="text-sm font-black text-amber-200">
+                {L('جاهز للاستكشاف! (+50 XP و+30 قرش ترحيبي)', 'Ready to Explore! (+50 XP & +30 Coins)')}
+              </div>
+              <p className="mt-1 text-[11px] text-slate-300">
                 {L(
-                  'عندما تجيب إجابات صحيحة في معامل الأكاديمية أو شجرة المعرفة، تشحن قدراتك الدفاعية والهجومية تلقائيًا!',
-                  'Solving scientific challenges recharges your tactical shields and powers unique abilities!',
+                  'مكافأة بداية متساوية للجميع — الفوز يعتمد على المعرفة والمهارة فقط.',
+                  'Fair starter pack for everyone — victory rewards skill & real science.',
                 )}
               </p>
             </div>
 
-            {/* Interactive Combat Shield Charge Simulation */}
-            <div className="rounded-xl border border-teal-500/30 bg-slate-950 p-4 space-y-3 text-center">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-bold text-teal-200">{L('درع المعرفة التكتيكي', 'Knowledge Tactical Shield')}</span>
-                <span className="font-mono-num font-black text-amber-300">
-                  {chargeSimulated ? '100% / 100%' : '15% / 100%'}
-                </span>
-              </div>
-              <div className="h-4 w-full overflow-hidden rounded-full border border-slate-700 bg-slate-900 p-0.5">
-                <div
-                  className={`h-full rounded-full transition-all duration-700 ${
-                    chargeSimulated
-                      ? 'w-full bg-gradient-to-r from-teal-400 via-emerald-300 to-amber-300 shadow-lg'
-                      : 'w-[15%] bg-teal-500/40'
-                  }`}
-                />
-              </div>
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                data-testid="onboarding-launch-world"
+                onClick={() => onComplete(chosenDoctrine, 'world')}
+                className="cursor-pointer rounded-xl border border-teal-400/60 bg-teal-500/15 p-3 text-center transition hover:bg-teal-500/30"
+              >
+                <span className="text-2xl">🌍</span>
+                <div className="mt-1 text-xs font-black text-teal-100">{L('العالم المفتوح', 'Open World')}</div>
+                <div className="mt-0.5 text-[10px] text-slate-300">{L('ابدأ من منزلك', 'Start at Home')}</div>
+              </button>
 
-              {!chargeSimulated ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setChargeSimulated(true);
-                    speakText(L('درع المعرفة شحن بالكامل! تم تفعيل نبضة الطاقة العلمية.', 'Shield fully charged with science power!'));
-                  }}
-                  className="cursor-pointer rounded-lg bg-amber-400 px-4 py-2 text-xs font-black text-slate-950 hover:bg-amber-300 transition"
-                >
-                  ⚡ {L('جرّب محاكاة شحن الدرع بحل مسألة', 'Simulate Shield Recharging')}
-                </button>
-              ) : (
-                <div className="rounded border border-emerald-400/40 bg-emerald-950/40 p-2 text-xs text-emerald-200 font-bold">
-                  ✓ {L('تم الشحن بنجاح! جاهز لخوض المعارك والمغامرات الكبرى.', 'Charged successfully! Ready for Grand Battles & Adventures.')}
-                </div>
-              )}
+              <button
+                type="button"
+                data-testid="onboarding-launch-school"
+                onClick={() => onComplete(chosenDoctrine, 'school')}
+                className="cursor-pointer rounded-xl border border-sky-400/50 bg-slate-900 p-3 text-center transition hover:bg-sky-950/50"
+              >
+                <span className="text-2xl">🏫</span>
+                <div className="mt-1 text-xs font-black text-sky-200">{L('التعلم من الصفر', 'Learn First')}</div>
+                <div className="mt-0.5 text-[10px] text-slate-400">{L('الأكاديمية والمعامل', 'Academy & Labs')}</div>
+              </button>
+
+              <button
+                type="button"
+                data-testid="onboarding-launch-battle"
+                onClick={() => onComplete(chosenDoctrine, 'battle')}
+                className="cursor-pointer rounded-xl border border-amber-400/50 bg-slate-900 p-3 text-center transition hover:bg-amber-950/50"
+              >
+                <span className="text-2xl">⚔️</span>
+                <div className="mt-1 text-xs font-black text-amber-200">{L('مواجهة علمية', 'Science Duel')}</div>
+                <div className="mt-0.5 text-[10px] text-slate-400">{L('تحدٍ تكتيكي مباشر', 'Tactical Clash')}</div>
+              </button>
             </div>
 
-            <div className="flex justify-between items-center pt-2">
+            <div className="flex justify-start">
               <button
                 type="button"
                 onClick={() => setStep(2)}
@@ -275,70 +364,6 @@ export function OnboardingGuidedModal({ arabic, onClose, onComplete }: Onboardin
               >
                 {L('رجوع', 'Back')}
               </button>
-              <button
-                type="button"
-                onClick={() => setStep(4)}
-                className="cursor-pointer rounded-xl bg-teal-400 px-5 py-2 text-xs font-black text-slate-950 hover:bg-teal-300 transition"
-              >
-                {L('التالي: استلام مكافأة البداية ➔', 'Next: Claim Starter Rewards ➔')}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Step 4: Final Reward & Launch Point */}
-        {step === 4 && (
-          <div className="mt-4 space-y-4">
-            <div className="rounded-xl border border-amber-400/40 bg-gradient-to-r from-amber-500/20 to-teal-500/20 p-4 text-center">
-              <span className="text-4xl">🎁</span>
-              <h3 className="mt-2 text-sm font-black text-amber-200">
-                {L('مبارك! استلمت حزمة المستكشف المبتدئ', 'Congratulations! Starter Explorer Pack Unlocked')}
-              </h3>
-              <div className="mt-2 flex justify-center gap-4 text-xs font-mono-num font-extrabold text-teal-200">
-                <span className="rounded-lg bg-slate-900/80 px-3 py-1 border border-teal-400/30">
-                  +50 XP {L('خبرة علمية', 'Scientific XP')}
-                </span>
-                <span className="rounded-lg bg-slate-900/80 px-3 py-1 border border-amber-400/30">
-                  +30 🪙 {L('قرش رتقاء', 'Rtiqa Coins')}
-                </span>
-              </div>
-            </div>
-
-            <div>
-              <p className="text-xs text-slate-300 text-center mb-3">
-                {L('إلى أين ترغب بالذهاب أولًا؟', 'Where would you like to travel first?')}
-              </p>
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleFinish('school')}
-                  className="cursor-pointer rounded-xl border border-sky-400/50 bg-slate-900 p-3 text-center hover:border-sky-300 hover:bg-sky-950/40 transition"
-                >
-                  <span className="text-2xl">🏫</span>
-                  <div className="text-xs font-black text-sky-200 mt-1">{L('المدارس والمعامل', 'Schools & Labs')}</div>
-                  <div className="text-[10px] text-slate-400 mt-0.5">{L('للتعلم والتمارين', 'Learn & Practice')}</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleFinish('battle')}
-                  className="cursor-pointer rounded-xl border border-amber-400/50 bg-slate-900 p-3 text-center hover:border-amber-300 hover:bg-amber-950/40 transition"
-                >
-                  <span className="text-2xl">⚔️</span>
-                  <div className="text-xs font-black text-amber-200 mt-1">{L('المعركة الكبرى', 'Grand Battle')}</div>
-                  <div className="text-[10px] text-slate-400 mt-0.5">{L('بقاء وسيطرة وسباق', 'Multiplayer Arena')}</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleFinish('world')}
-                  className="cursor-pointer rounded-xl border border-teal-400/50 bg-slate-900 p-3 text-center hover:border-teal-300 hover:bg-teal-950/40 transition"
-                >
-                  <span className="text-2xl">🌍</span>
-                  <div className="text-xs font-black text-teal-200 mt-1">{L('عالم رتقاء المفتوح', 'Open 3D World')}</div>
-                  <div className="text-[10px] text-slate-400 mt-0.5">{L('مغامرة واستكشاف', 'Explore & Discover')}</div>
-                </button>
-              </div>
             </div>
           </div>
         )}

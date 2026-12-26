@@ -12,10 +12,12 @@ import {
   TRAIN_LOOP_HALF_Z,
   WORLD_NPCS,
   WORLD_RELICS,
+  WORLD_SKYTRAIN_STATIONS,
 } from '../world/cityLayout';
 
 import { FAST_TRAVEL_POINTS, MYSTERY_ZONES } from '../core/progressionSystems';
 import { CITY_INCIDENTS_SEED } from '../core/advancedAiSystems';
+import { findActiveRealmAt } from '../core/worldRegionsEngine';
 
 interface FullMapModalProps {
   snapshot: MatchSnapshot;
@@ -90,12 +92,25 @@ export function FullMapModal({
       );
     }
 
-    // Roads
+    // Roads (Inner Civic + Outer Regional Perimeter Avenues)
     ctx.fillStyle = '#475569';
     ctx.fillRect(0, toY(26) - 5, size, 10);
     ctx.fillRect(0, toY(-21) - 5, size, 10);
     ctx.fillRect(toX(-22.5) - 5, 0, 10, size);
     ctx.fillRect(toX(22.5) - 5, 0, 10, size);
+    ctx.fillRect(toX(-84) - 4, 0, 8, size);
+    ctx.fillRect(toX(84) - 4, 0, 8, size);
+    ctx.fillRect(toX(-116), toY(-70) - 3.5, 232 * scale, 7);
+    ctx.fillRect(toX(-116), toY(72) - 3.5, 232 * scale, 7);
+
+    // 4 Sky-Train Station Platforms
+    for (const st of WORLD_SKYTRAIN_STATIONS) {
+      ctx.fillStyle = `#${st.accentHex.toString(16).padStart(6, '0')}`;
+      ctx.fillRect(toX(st.x) - 5, toY(st.z) - 5, 10, 10);
+      ctx.strokeStyle = '#f8fafc';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(toX(st.x) - 5, toY(st.z) - 5, 10, 10);
+    }
 
     // Buildings (enterable highlighted in teal, Player Home highlighted gold!)
     for (const b of CITY_BUILDINGS) {
@@ -180,11 +195,11 @@ export function FullMapModal({
       const dy =
         d.id === 'home'
           ? 24
-          : d.id === 'heritage'
-            ? -14
-            : d.id === 'harbor'
+          : d.id === 'hospital'
+            ? 16
+            : d.id === 'heritage' || d.id === 'harbor'
               ? -14
-              : d.id === 'park'
+              : d.id === 'park' || d.id === 'library'
                 ? -10
                 : -8;
       ctx.fillText(arabic ? d.nameAr : d.nameEn, toX(d.x), toY(d.z) + dy);
@@ -325,11 +340,28 @@ export function FullMapModal({
         dir={arabic ? 'rtl' : 'ltr'}
         className="w-full max-w-[520px] rounded-xl border border-teal-400/35 bg-[#0e1f27] p-4 shadow-2xl"
       >
-        <div className="mb-3 flex items-center justify-between">
+        <div className="mb-3 flex items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-bold text-slate-50">
-              {arabic ? 'الخريطة التكتيكية (M)' : 'Tactical Map (M)'}
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-bold text-slate-50">
+                {arabic ? 'الخريطة التكتيكية (M)' : 'Tactical Map (M)'}
+              </h2>
+              <span
+                className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                  snapshot.isSafeZone
+                    ? 'bg-emerald-500/20 text-emerald-300'
+                    : 'bg-amber-500/20 text-amber-200'
+                }`}
+              >
+                {snapshot.isSafeZone
+                  ? arabic
+                    ? 'منطقة تعليمية آمنة 🛡'
+                    : 'Safe Educational Zone 🛡'
+                  : arabic
+                    ? 'منطقة تنافس مفتوحة ⚔'
+                    : 'Competitive Frontier ⚔'}
+              </span>
+            </div>
             <p className="text-[11px] text-slate-300">
               {snapshot.phase === 'airship'
                 ? arabic
@@ -339,6 +371,12 @@ export function FullMapModal({
                   ? 'انقر لوضع إشارة ضوئية لفريقك داخل العالم'
                   : 'Click to place a 3D Team Ping in the world'}
             </p>
+            <div className="mt-0.5 font-mono-num text-[10px] text-teal-300">
+              {(() => {
+                const realm = findActiveRealmAt(snapshot.player.x, snapshot.player.z);
+                return `${arabic ? realm.nameAr : realm.nameEn} · Chunk ${snapshot.chunkTelemetry.activeChunkKey} (${snapshot.chunkTelemetry.loadedChunkCount} loaded)`;
+              })()}
+            </div>
           </div>
           <button
             type="button"

@@ -10,12 +10,27 @@ export interface RankTier {
   color: string;
 }
 
+export interface EducationProgressState {
+  completedRigs: string[];
+  grandAdventureProgress: {
+    completedStageKeys: string[];
+    completedAdventureIds: string[];
+    discoveredSecrets: string[];
+    unlockedHiddenLabs: string[];
+  };
+  knowledgeNodeIds: string[];
+  rareTools: string[];
+  verifiedXp: number;
+  updatedAt: number;
+}
+
 export interface SyncedProfileState {
   practiceXp: number;
   coins: number;
   gems: number;
   appearance: Record<string, unknown>;
   homeState: Record<string, unknown>;
+  educationState?: EducationProgressState | null;
   updatedAt: number;
 }
 
@@ -236,21 +251,63 @@ class RtiqaOnlineClient {
   }
 
   private sessionInFlight: Promise<OnlineAccount | null> | null = null;
+  private lastSessionVerifiedAt = 0;
+  private authRetryAfterUntil = 0;
+
+  private persistToken(token: string | null): void {
+    this.token = token;
+    try {
+      if (token) {
+        window.sessionStorage.setItem(TOKEN_KEY, token);
+        window.localStorage.setItem(TOKEN_KEY, token);
+      } else {
+        window.sessionStorage.removeItem(TOKEN_KEY);
+        window.localStorage.removeItem(TOKEN_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private recordRetryAfter(res: Response): void {
+    const header = Number(res.headers.get('Retry-After'));
+    const waitSec = Number.isFinite(header) && header > 0 ? Math.min(30, Math.max(2, header)) : 5;
+    this.authRetryAfterUntil = Date.now() + waitSec * 1000;
+  }
 
   public async ensureSession(displayName?: string, ageBracket?: 'child' | 'teen' | 'adult'): Promise<OnlineAccount | null> {
-    if (!displayName && !ageBracket && this.sessionInFlight) {
-      return this.sessionInFlight;
+    const isRoutineCheck = !displayName && !ageBracket;
+    if (isRoutineCheck) {
+      if (this.account && this.token && Date.now() - this.lastSessionVerifiedAt < 30_000) {
+        this.connectWs();
+        return this.account;
+      }
+      if (Date.now() < this.authRetryAfterUntil) {
+        return this.account;
+      }
+      if (this.sessionInFlight) {
+        return this.sessionInFlight;
+      }
     }
 
     const run = async (): Promise<OnlineAccount | null> => {
       try {
-        if (this.token && !displayName && !ageBracket) {
+        if (this.token && isRoutineCheck) {
           const meRes = await fetch('/api/v1/auth/me', { headers: this.getHeaders() });
           if (meRes.ok) {
             const data = (await meRes.json()) as { account: OnlineAccount };
             this.account = data.account;
+            this.lastSessionVerifiedAt = Date.now();
             this.connectWs();
             return this.account;
+          }
+          if (meRes.status === 429 || meRes.status >= 500) {
+            this.recordRetryAfter(meRes);
+            return this.account;
+          }
+          if (meRes.status === 401) {
+            this.persistToken(null);
+            this.account = null;
           }
         }
 
@@ -259,29 +316,31 @@ class RtiqaOnlineClient {
           headers: this.getHeaders(),
           body: JSON.stringify({ displayName, ageBracket }),
         });
-        if (!res.ok) return null;
-        const data = (await res.json()) as { token: string; account: OnlineAccount };
-        this.token = data.token;
-        this.account = data.account;
-        try {
-          window.localStorage.setItem(TOKEN_KEY, data.token);
-        } catch {
-          // Ignore storage errors
+        if (!res.ok) {
+          if (res.status === 429 || res.status >= 500) {
+            this.recordRetryAfter(res);
+          }
+          return this.account;
         }
+        const data = (await res.json()) as { token: string; account: OnlineAccount };
+        this.persistToken(data.token);
+        this.account = data.account;
+        this.lastSessionVerifiedAt = Date.now();
         this.connectWs();
         return this.account;
       } catch {
+        this.authRetryAfterUntil = Date.now() + 3000;
         this.callbacks.onStatus?.(false);
-        return null;
+        return this.account;
       } finally {
-        if (!displayName && !ageBracket) {
+        if (isRoutineCheck) {
           this.sessionInFlight = null;
         }
       }
     };
 
     const promise = run();
-    if (!displayName && !ageBracket) {
+    if (isRoutineCheck) {
       this.sessionInFlight = promise;
     }
     return promise;
@@ -464,6 +523,10 @@ class RtiqaOnlineClient {
     this.ws?.send(JSON.stringify({ type: 'ability:cast', slot, targetId, discipline }));
   }
 
+  public castServerDodge(): void {
+    this.ws?.send(JSON.stringify({ type: 'ability:dodge' }));
+  }
+
   public requestServerDuel(defenderId?: string): void {
     this.ws?.send(JSON.stringify({ type: 'duel:request', defenderId }));
   }
@@ -538,6 +601,44 @@ class RtiqaOnlineClient {
       return true;
     } catch {
       return false;
+    }
+  }
+
+  public async fetchTournamentStandings(id: string): Promise<{
+    tournamentId: string;
+    titleAr: string;
+    titleEn: string;
+    standings: {
+      rank: number;
+      id: string;
+      displayName: string;
+      countryCode: string;
+      ageBracket: 'child' | 'teen' | 'adult';
+      rating: number;
+      seasonXp: number;
+      wins: number;
+    }[];
+  } | null> {
+    try {
+      const res = await fetch(`/api/v1/tournaments/${encodeURIComponent(id)}/standings`);
+      if (!res.ok) return null;
+      return (await res.json()) as {
+        tournamentId: string;
+        titleAr: string;
+        titleEn: string;
+        standings: {
+          rank: number;
+          id: string;
+          displayName: string;
+          countryCode: string;
+          ageBracket: 'child' | 'teen' | 'adult';
+          rating: number;
+          seasonXp: number;
+          wins: number;
+        }[];
+      };
+    } catch {
+      return null;
     }
   }
 
@@ -871,6 +972,82 @@ class RtiqaOnlineClient {
       });
       const data = await res.json();
       if (!res.ok) return { ok: false, error: String(data?.error || 'failed') };
+      return data;
+    } catch {
+      return { ok: false, error: 'network' };
+    }
+  }
+
+  public async requestLearningChallenge(payload: {
+    kind: 'grand_stage' | 'rig_calibration' | 'knowledge_node';
+    targetId: string;
+    stageIndex?: number;
+    seed?: number;
+  }): Promise<{
+    ok: boolean;
+    error?: string;
+    challenge?: {
+      challengeId: string;
+      accountId: string;
+      kind: 'grand_stage' | 'rig_calibration' | 'knowledge_node';
+      targetId: string;
+      stageIndex: number;
+      seed: number;
+      issuedAt: number;
+      expiresAt: number;
+      sig: string;
+    };
+    payload?: Record<string, unknown>;
+  }> {
+    if (!this.token) return { ok: false, error: 'offline' };
+    try {
+      const res = await fetch('/api/v1/learning/challenge', {
+        method: 'POST',
+        headers: this.getHeaders(),
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) return { ok: false, error: String(data?.error || 'failed') };
+      return data;
+    } catch {
+      return { ok: false, error: 'network' };
+    }
+  }
+
+  public async submitLearningVerification(payload: {
+    challenge: {
+      challengeId: string;
+      accountId: string;
+      kind: 'grand_stage' | 'rig_calibration' | 'knowledge_node';
+      targetId: string;
+      stageIndex: number;
+      seed: number;
+      issuedAt: number;
+      expiresAt: number;
+      sig: string;
+    };
+    answer: unknown;
+    strictRig?: boolean;
+  }): Promise<{
+    ok: boolean;
+    verified?: boolean;
+    error?: string;
+    missingRigId?: string;
+    feedbackAr?: string;
+    feedbackEn?: string;
+    rewards?: { xp: number; coins: number; gems: number; rareToolId?: string };
+    educationState?: EducationProgressState;
+    account?: OnlineAccount;
+  }> {
+    if (!this.token) return { ok: false, error: 'offline' };
+    try {
+      const res = await fetch('/api/v1/learning/verify', {
+        method: 'POST',
+        headers: this.getHeaders(),
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (data?.account) this.account = data.account;
       return data;
     } catch {
       return { ok: false, error: 'network' };

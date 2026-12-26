@@ -494,6 +494,7 @@ export function pickRandomLoot(rarityBias: number): CatalogItem {
 
 export type HeadwearId = 'none' | 'cap' | 'beret' | 'helmet' | 'visor';
 export type EyewearId = 'none' | 'glasses' | 'goggles' | 'tech-visor';
+export type OutfitStyleId = 'explorer-jacket' | 'lab-coat' | 'heritage-robe' | 'sport-hoodie' | 'astro-suit';
 export type ShoeStyleId = 'sneakers' | 'hiking-boots' | 'aero-runners' | 'desert-boots';
 export type ParachuteSkinId = 'rtiqa-teal' | 'sunrise-gold' | 'crimson-wing' | 'emerald-star';
 export type BuddySkinId = 'orb-classic' | 'aero-owl' | 'solar-hex' | 'crystal-core';
@@ -506,6 +507,7 @@ export interface ExplorerAppearance {
   pantsColor: string;
   headwear: HeadwearId;
   eyewear: EyewearId;
+  outfitStyle?: OutfitStyleId;
   shoeStyle?: ShoeStyleId;
   shoeColor?: string;
   parachuteSkin?: ParachuteSkinId;
@@ -519,6 +521,7 @@ export const DEFAULT_APPEARANCE: ExplorerAppearance = {
   pantsColor: '#283847',
   headwear: 'cap',
   eyewear: 'none',
+  outfitStyle: 'explorer-jacket',
   shoeStyle: 'sneakers',
   shoeColor: '#e2e8f0',
   parachuteSkin: 'rtiqa-teal',
@@ -537,6 +540,14 @@ export interface CosmeticOption<T extends string> {
   readonly colorHex: string;
   readonly costCoins: number;
 }
+
+export const OUTFIT_OPTIONS: readonly CosmeticOption<OutfitStyleId>[] = [
+  { id: 'explorer-jacket', nameAr: 'سترة المستكشف', nameEn: 'Explorer Jacket', colorHex: '#1f6f7e', costCoins: 0 },
+  { id: 'lab-coat', nameAr: 'معطف المختبر العلمي', nameEn: 'Scientist Lab Coat', colorHex: '#f8fafc', costCoins: 0 },
+  { id: 'heritage-robe', nameAr: 'الزي التراثي الأصيل', nameEn: 'Heritage Scholar Robe', colorHex: '#b45309', costCoins: 0 },
+  { id: 'sport-hoodie', nameAr: 'رداء الحركة الرياضي', nameEn: 'Aero Sport Hoodie', colorHex: '#0ea5e9', costCoins: 0 },
+  { id: 'astro-suit', nameAr: 'بدلة الأفق الفضائية', nameEn: 'Astro Horizon Suit', colorHex: '#6366f1', costCoins: 0 },
+];
 
 export const SHOE_OPTIONS: readonly CosmeticOption<ShoeStyleId>[] = [
   { id: 'sneakers', nameAr: 'حذاء أكاديمي', nameEn: 'Campus Sneakers', colorHex: '#e2e8f0', costCoins: 0 },
@@ -699,16 +710,21 @@ export interface DistrictDef {
 }
 
 export const DISTRICTS: readonly DistrictDef[] = [
-  { id: 'academy', nameAr: 'الأكاديمية العلمية', nameEn: 'Science Academy', x: 0, z: -2, radius: 18 },
-  { id: 'library', nameAr: 'المكتبة الكبرى', nameEn: 'Grand Library', x: -38, z: -26, radius: 18 },
-  { id: 'labs', nameAr: 'مجمع الروبوتات', nameEn: 'Robotics Hub', x: 40, z: -24, radius: 19 },
-  { id: 'energy', nameAr: 'ساحة الطاقة', nameEn: 'Energy Plaza', x: 42, z: 32, radius: 18 },
+  { id: 'academy', nameAr: 'الأكاديمية العلمية', nameEn: 'Science Academy', x: 0, z: -2, radius: 20 },
+  { id: 'library', nameAr: 'المكتبة الكبرى', nameEn: 'Grand Library', x: -38, z: -26, radius: 19 },
+  { id: 'labs', nameAr: 'مجمع الروبوتات', nameEn: 'Robotics Hub', x: 40, z: -24, radius: 20 },
+  { id: 'energy', nameAr: 'ساحة الطاقة', nameEn: 'Energy Plaza', x: 42, z: 32, radius: 19 },
   { id: 'park', nameAr: 'الحديقة البيئية', nameEn: 'Eco Park', x: -36, z: 34, radius: 20 },
-  { id: 'observatory', nameAr: 'المرصد الجبلي', nameEn: 'Observatory', x: 0, z: -56, radius: 15 },
-  { id: 'home', nameAr: 'منزل المستكشف', nameEn: 'Explorer Home', x: -36, z: 54, radius: 14 },
-  { id: 'heritage', nameAr: 'أطلال سبأ الأثرية', nameEn: 'Sabaean Heritage Oasis', x: 60, z: 60, radius: 17 },
-  { id: 'skyport', nameAr: 'ميناء السماء الجوي', nameEn: 'Rtiqa Sky-Port', x: 62, z: -58, radius: 16 },
-  { id: 'harbor', nameAr: 'ميناء النهر والبحر', nameEn: 'River Harbor Port', x: -64, z: 14, radius: 15 },
+  { id: 'observatory', nameAr: 'المرصد الجبلي', nameEn: 'Observatory', x: 0, z: -56, radius: 18 },
+  { id: 'home', nameAr: 'منزل المستكشف', nameEn: 'Explorer Home', x: -36, z: 54, radius: 16 },
+  { id: 'market', nameAr: 'سوق العلم والمعرفة', nameEn: 'Science Market Hall', x: -14, z: 48, radius: 15 },
+  { id: 'heritage', nameAr: 'أطلال سبأ الأثرية', nameEn: 'Sabaean Heritage Oasis', x: 64, z: 62, radius: 20 },
+  { id: 'skyport', nameAr: 'ميناء السماء الجوي', nameEn: 'Rtiqa Sky-Port', x: 62, z: -58, radius: 18 },
+  { id: 'harbor', nameAr: 'ميناء النهر والبحر', nameEn: 'River Harbor Port', x: -64, z: 14, radius: 18 },
+  { id: 'hospital', nameAr: 'المستشفى العلمي', nameEn: 'Science Medical Clinic', x: -74, z: -26, radius: 18 },
+  { id: 'farm', nameAr: 'وادي الرياضيات والمزرعة', nameEn: 'Math Valley & Bio-Farm', x: 92, z: -4, radius: 22 },
+  { id: 'factory', nameAr: 'المصنع البيئي النظيف', nameEn: 'Harbor Eco-Factory', x: -94, z: 34, radius: 18 },
+  { id: 'vault', nameAr: 'المختبر السري المخفي', nameEn: 'Hidden Quantum Vault', x: 84, z: -86, radius: 16 },
 ];
 
 export const ACADEMY_BOTS: readonly { nameAr: string; nameEn: string; cityEn: string }[] = [
@@ -729,7 +745,7 @@ export const ACADEMY_BOTS: readonly { nameAr: string; nameEn: string; cityEn: st
   { nameAr: 'فارس — مسقط', nameEn: 'Faris · Muscat', cityEn: 'Muscat' },
 ];
 
-export const WORLD_HALF_SIZE = 84; // 168m x 168m living world with Sky-Port, Harbor, Home & Heritage Oasis
+export const WORLD_HALF_SIZE = 128; // 256m x 256m expanded open world across 8 specialized scientific regions
 
 export interface ConsumableDef {
   readonly id: 'shield-cell' | 'focus-pack';

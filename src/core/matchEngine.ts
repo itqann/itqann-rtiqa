@@ -25,7 +25,17 @@ import {
   WORLD_NPCS,
   WORLD_RELICS,
 } from '../world/cityLayout';
+import {
+  ChunkStreamingTelemetry,
+  findActiveRegionAt,
+  isSafeEducationalCoordinate,
+  streamChunksAt,
+} from './worldRegionsEngine';
 import { soundEngine } from './audio';
+import {
+  findNearestBuildingStation,
+  getCitizenStudyTip,
+} from './livingWorldJourneyEngine';
 import { DISCIPLINE_META, ScientificDiscipline } from './scientificCombatEngine';
 import {
   getTacticalMechanic,
@@ -54,6 +64,10 @@ import {
   ActiveInventionEffect,
   getInventionDeployEffect,
 } from './inWorldSimulationEngine';
+import {
+  AppliedBuildingSynergy,
+  computeAppliedBuildingSynergy,
+} from './contentExpansionRegistry';
 
 export type MatchMode = 'solo' | 'duo' | 'squad' | 'explore' | 'survival' | 'domination' | 'discovery_race';
 export type MatchPhase = 'lobby' | 'airship' | 'skydiving' | 'playing' | 'ended';
@@ -126,6 +140,8 @@ export interface ExplorerState {
   abilityCooldowns: [number, number, number, number];
   shieldActiveTimer: number;
   perfectShieldWindow: number;
+  dodgeWindow: number;
+  dodgeCooldown: number;
   revealTimer: number;
   castTimer: number;
   resonance: ResonanceElement;
@@ -140,6 +156,7 @@ export interface ExplorerState {
   aiStrafeDir: number;
   aiShieldCooldown: number;
   aiDroneCooldown: number;
+  aiArchetype: 'strategist' | 'scout' | 'guardian' | 'scholar';
   aiGoal: 'loot' | 'zone' | 'engage' | 'revive' | 'recall' | 'treasure' | 'cover';
   inVehicleId: string | null;
 }
@@ -265,12 +282,16 @@ export type NearbyInteract =
   | { kind: 'relic'; id: string; labelAr: string; labelEn: string }
   | { kind: 'npc'; id: string; labelAr: string; labelEn: string }
   | { kind: 'home'; id: string; labelAr: string; labelEn: string }
+  | { kind: 'building'; id: string; labelAr: string; labelEn: string }
   | null;
 
 export interface MatchSnapshot {
   mode: MatchMode;
   mapId: MapId;
   phase: MatchPhase;
+  regionId: string;
+  regionNameAr: string;
+  regionNameEn: string;
   elapsedSeconds: number;
   aliveCount: number;
   aliveTeams: number;
@@ -322,6 +343,10 @@ export interface MatchSnapshot {
   squadSynergy: SquadSynergySummary;
   abilityTier: AbilityTierUpgrade;
   lastCombatReport: LossDiagnosisReport | null;
+  isSafeZone: boolean;
+  worldSeed: number;
+  chunkTelemetry: ChunkStreamingTelemetry;
+  appliedSynergy: AppliedBuildingSynergy;
 }
 
 export const MAX_TEAM_RECALLS = 2;
@@ -398,6 +423,17 @@ export class MatchEngine {
   private playerDuelCooldown = 0;
   public discoveredRelicIds = new Set<string>();
   public completedQuestIds = new Set<string>();
+  public calibratedRigIds = new Set<string>();
+  public appliedSynergy: AppliedBuildingSynergy = computeAppliedBuildingSynergy([]);
+  public worldSeed = 104729;
+  public onCombatEvent?: (ev: {
+    kind: 'hit' | 'counter' | 'deflect' | 'evade' | 'ko' | 'rig';
+    x: number;
+    y: number;
+    z: number;
+    color: string;
+  }) => void;
+  private exploreRespawnTimers = new Map<string, number>();
   private onMatchEndCallback?: (summary: MatchSummary) => void;
   private onLootPickedCallback?: (itemId: string) => void;
 
@@ -459,6 +495,7 @@ export class MatchEngine {
     playerAppearance: ExplorerAppearance,
     phase: MatchPhase = 'airship',
     mapId: MapId = this.mapId,
+    options?: { spawnAtHome?: boolean },
   ): void {
     this.mode = mode;
     this.mapId = mapId;
@@ -494,6 +531,8 @@ export class MatchEngine {
     this.speedBoostTimer = 0;
     this.activeComboBanner = null;
     this.sparringBotId = null;
+    this.exploreRespawnTimers.clear();
+    this.worldSeed = Math.floor(Math.random() * 900000) + 10000;
 
     if (this.weatherMode !== 'auto') {
       this.weather = this.weatherMode;
@@ -524,6 +563,15 @@ export class MatchEngine {
 
     const totalParticipants = mode === 'explore' ? 8 : 16;
     const teamSize = mode === 'duo' ? 2 : mode === 'squad' || mode === 'domination' ? 4 : 1;
+    const exploreFrontierAnchors: readonly [number, number][] = [
+      [46, -42],  // Tech & Coding City
+      [86, 4],    // Math & Geometry Valley
+      [-82, 22],  // Biology & Nature Sanctuary
+      [66, 62],   // Heritage & Civilizations Oasis
+      [22, -74],  // Astronomy & Space Ridge
+      [78, -68],  // Northern Frontier Trail
+      [-86, -4],  // West Harbor Approach
+    ];
 
     this.explorers = [];
     for (let i = 0; i < totalParticipants; i++) {
@@ -532,9 +580,14 @@ export class MatchEngine {
       const isAirborne = phase === 'airship';
       const angle = (i / totalParticipants) * Math.PI * 2 + 0.35;
       const ringRadius = isPlayer ? 24 : 30 + (i % 3) * 14;
+      const frontierSpot = exploreFrontierAnchors[(i - 1 + exploreFrontierAnchors.length) % exploreFrontierAnchors.length];
       const groundSpawn = isPlayer
-        ? findSafeSpawn(mode === 'explore' ? -10 : 0, mode === 'explore' ? 32 : 29, WORLD_HALF_SIZE)
-        : findSafeSpawn(Math.cos(angle) * ringRadius, Math.sin(angle) * ringRadius, WORLD_HALF_SIZE);
+        ? options?.spawnAtHome
+          ? { x: -36, z: 46.5 }
+          : findSafeSpawn(mode === 'explore' ? -10 : 0, mode === 'explore' ? 32 : 29, WORLD_HALF_SIZE)
+        : mode === 'explore'
+          ? findSafeSpawn(frontierSpot[0], frontierSpot[1], WORLD_HALF_SIZE - 4)
+          : findSafeSpawn(Math.cos(angle) * ringRadius, Math.sin(angle) * ringRadius, WORLD_HALF_SIZE);
 
       const botMeta = ACADEMY_BOTS[(i - 1 + ACADEMY_BOTS.length) % ACADEMY_BOTS.length];
       const starterBackpack: OwnedItem = { uid: nextUid('bp'), itemId: 'school-bag', level: 1 };
@@ -566,7 +619,7 @@ export class MatchEngine {
         vx: 0,
         vy: 0,
         vz: 0,
-        heading: isPlayer ? Math.PI : Math.atan2(-groundSpawn.x, -groundSpawn.z),
+        heading: isPlayer ? (options?.spawnAtHome ? 0 : Math.PI) : Math.atan2(-groundSpawn.x, -groundSpawn.z),
         focus: 100 + stats.focusBonus,
         maxFocus: 100 + stats.focusBonus,
         shield: 50,
@@ -588,6 +641,8 @@ export class MatchEngine {
         abilityCooldowns: [0, 0, 0, 0],
         shieldActiveTimer: 0,
         perfectShieldWindow: 0,
+        dodgeWindow: 0,
+        dodgeCooldown: 0,
         revealTimer: 0,
         castTimer: 0,
         resonance: isPlayer ? 'physics' : resonanceChoices[(i + 1) % resonanceChoices.length],
@@ -602,6 +657,7 @@ export class MatchEngine {
         aiStrafeDir: i % 2 === 0 ? 1 : -1,
         aiShieldCooldown: 2 + Math.random() * 3,
         aiDroneCooldown: 4 + Math.random() * 4,
+        aiArchetype: (['strategist', 'scout', 'guardian', 'scholar'] as const)[i % 4],
         aiGoal: 'loot',
         inVehicleId: null,
       });
@@ -639,6 +695,13 @@ export class MatchEngine {
       [28, 60, 0, 0.45],
       [-28, 60, 0, 0.45],
       [0, 56, 0, 0.65],
+      // Outer frontier loot crates across clinic, farm, factory & quantum ridge
+      [-74, -18, 0, 0.65],
+      [90, -14, 0, 0.68],
+      [-92, 24, 0, 0.72],
+      [84, -76, 0, 0.85],
+      [84, 24, 0, 0.6],
+      [-72, 74, 0, 0.55],
     ];
 
     for (const [lx, lz, ly, bias] of fixedLootSpots) {
@@ -657,14 +720,14 @@ export class MatchEngine {
       });
     }
 
-    // Add interior loot & rooftop high-tier loot inside every enterable building!
+    // Add interior loot & rooftop high-tier loot inside every enterable civic/scientific building!
     for (const b of CITY_BUILDINGS) {
-      if (!b.enterable) continue;
-      // Interior loot
+      if (!b.enterable || b.kind === 'home') continue;
+      // Interior loot (placed near side wall so doorway & center teaching console remain unobstructed)
       const intItem = pickRandomLoot(0.55);
       this.loot.push({
         id: nextUid('int-loot'),
-        x: b.x - 2.6,
+        x: b.x - Math.min(4.8, b.halfW - 1.4),
         y: 0,
         z: b.z - 1.2,
         itemId: intItem.id,
@@ -673,12 +736,12 @@ export class MatchEngine {
         opened: false,
         bobPhase: Math.random() * Math.PI * 2,
       });
-      // Interior consumable cell
+      // Interior consumable cell (placed neatly beside east wall shelf)
       this.loot.push({
         id: nextUid('int-cell'),
-        x: b.x + 2.8,
+        x: b.x + Math.min(4.8, b.halfW - 1.2),
         y: 0,
-        z: b.z - 1.0,
+        z: b.z + 2.4,
         itemId: 'shield-cell',
         consumableId: Math.random() < 0.55 ? 'shield-cell' : 'focus-pack',
         level: 1,
@@ -699,6 +762,21 @@ export class MatchEngine {
         opened: false,
         bobPhase: Math.random() * Math.PI * 2,
       });
+      // Optional 2nd-story interior balcony high-tier reward!
+      if (b.floor2) {
+        const f2Item = pickRandomLoot(0.74);
+        this.loot.push({
+          id: nextUid('f2-loot'),
+          x: b.x + (b.floor2.deckMinX + b.floor2.deckMaxX) * 0.5 + 1.4,
+          y: b.floor2.y,
+          z: b.z + (b.floor2.deckMinZ + b.floor2.deckMaxZ) * 0.5,
+          itemId: f2Item.id,
+          level: 2,
+          kind: 'crate',
+          opened: false,
+          bobPhase: Math.random() * Math.PI * 2,
+        });
+      }
     }
 
     // Guaranteed backpacks
@@ -733,6 +811,10 @@ export class MatchEngine {
       [0, 6, 'shield-cell'],
       [-32, -16, 'focus-pack'],
       [30, -24, 'shield-cell'],
+      [-74, -20, 'focus-pack'],
+      [92, 6, 'shield-cell'],
+      [-94, 42, 'shield-cell'],
+      [84, -74, 'focus-pack'],
     ];
     for (const [cx, cz, cid] of cellSpots) {
       const safe = findSafeSpawn(cx, cz, WORLD_HALF_SIZE - 4);
@@ -750,16 +832,16 @@ export class MatchEngine {
       });
     }
 
-    const targetShiftX = (Math.random() - 0.5) * 28;
-    const targetShiftZ = (Math.random() - 0.5) * 24 - 4;
+    const targetShiftX = (Math.random() - 0.5) * 44;
+    const targetShiftZ = (Math.random() - 0.5) * 36 - 4;
     this.zone = {
       phase: 1,
       centerX: 0,
       centerZ: 0,
-      radius: mode === 'explore' ? 110 : 88,
+      radius: mode === 'explore' ? 135 : 112,
       targetCenterX: targetShiftX,
       targetCenterZ: targetShiftZ,
-      targetRadius: mode === 'explore' ? 110 : 54,
+      targetRadius: mode === 'explore' ? 135 : 64,
       phaseTimer: 34,
       shrinking: false,
       drainPerSecond: 3.5,
@@ -886,13 +968,30 @@ export class MatchEngine {
   public getPlayerSpeedMultiplier(): number {
     const p = this.getPlayer();
     const stats = this.getExplorerStats(p);
-    let mult = 1 + stats.speed / 100;
+    let mult = 1 + stats.speed / 100 + this.appliedSynergy.speedBonusRatio;
     if (p.crouching) mult *= 0.6;
     if (p.swimming) mult *= 0.68;
     if (p.carryingTeammateId) mult *= 0.8;
     if (this.overchargeTimer > 0) mult *= 1.14;
     if (this.speedBoostTimer > 0) mult *= 1.22;
     return mult;
+  }
+
+  public syncCalibratedRigs(rigIds: readonly string[]): AppliedBuildingSynergy {
+    this.calibratedRigIds = new Set(rigIds);
+    this.appliedSynergy = computeAppliedBuildingSynergy(Array.from(this.calibratedRigIds));
+    return this.appliedSynergy;
+  }
+
+  public triggerPlayerDodge(): boolean {
+    const p = this.getPlayer();
+    if (!p || p.status !== 'alive' || this.phase !== 'playing' || p.skydiving) return false;
+    if (p.dodgeCooldown > 0) return false;
+    p.dodgeWindow = 0.36;
+    p.dodgeCooldown = 1.35;
+    this.speedBoostTimer = Math.max(this.speedBoostTimer, 0.38);
+    playSfx(() => soundEngine.playDodge());
+    return true;
   }
 
   public setPlayerTransform(
@@ -1048,6 +1147,7 @@ export class MatchEngine {
         envMods.powerMultiplier *
         eventMod.powerMult *
         tierUpgrade.powerBonus *
+        (1 + this.appliedSynergy.powerBonusRatio) *
         (1 + synergy.synergyBonusRatio) *
         (1 + customGearCap * 0.5) *
         (1 + comboDmgRatio);
@@ -1627,6 +1727,47 @@ export class MatchEngine {
     isCounter = false,
     allowDeflect = true,
   ): void {
+    // Safe Educational Zones (Home, Academy, Library) protect explorers during open-world mode!
+    if (
+      this.mode === 'explore' &&
+      victim.isPlayer &&
+      attacker.id !== victim.id &&
+      attacker.id !== this.sparringBotId &&
+      isSafeEducationalCoordinate(victim.x, victim.z)
+    ) {
+      return;
+    }
+
+    // Check Agile Dodge I-Frames (PERFECT EVADE!)
+    if (victim.dodgeWindow > 0 && attacker.id !== victim.id) {
+      victim.focus = Math.min(victim.maxFocus, victim.focus + 8);
+      if (victim.isPlayer) {
+        this.addInnovation(18);
+        victim.knowledgePoints += 18;
+        this.setCallout('مراوغة ذكية مثالية! 💨', 'PERFECT EVADE! 💨', '#2dd4bf');
+        playSfx(() => soundEngine.playCounter());
+      }
+      this.pulseFx.push({
+        id: nextUid('evd-fx'),
+        kind: 'drone',
+        x: victim.x,
+        y: victim.y + 1.0,
+        z: victim.z,
+        maxRadius: 2.2,
+        color: '#2dd4bf',
+        ttl: 0.4,
+        maxTtl: 0.4,
+      });
+      this.onCombatEvent?.({
+        kind: 'evade',
+        x: victim.x,
+        y: victim.y + 1.1,
+        z: victim.z,
+        color: '#2dd4bf',
+      });
+      return;
+    }
+
     // Check Perfect Harmonic Shield Deflect!
     if (allowDeflect && victim.perfectShieldWindow > 0 && attacker.id !== victim.id) {
       const reflected = Math.round(rawAmount * 1.45);
@@ -1652,6 +1793,13 @@ export class MatchEngine {
         color: '#22d3ee',
         ttl: 0.45,
         maxTtl: 0.45,
+      });
+      this.onCombatEvent?.({
+        kind: 'deflect',
+        x: victim.x,
+        y: victim.y + 1.2,
+        z: victim.z,
+        color: '#22d3ee',
       });
       if (victim.isPlayer) {
         this.deflects += 1;
@@ -1687,6 +1835,7 @@ export class MatchEngine {
       color: isCounter ? '#fbbf24' : victim.shield > 0 ? '#38bdf8' : '#f59e0b',
       ttl: 0.85,
     });
+    const fxColor = isCounter ? '#fbbf24' : victim.shield > 0 ? '#38bdf8' : '#f59e0b';
     this.pulseFx.push({
       id: nextUid('imp'),
       kind: 'impact',
@@ -1694,15 +1843,29 @@ export class MatchEngine {
       y: victim.y + 1.2,
       z: victim.z,
       maxRadius: isCounter ? 2.4 : 1.6,
-      color: isCounter ? '#fbbf24' : victim.shield > 0 ? '#38bdf8' : '#f59e0b',
+      color: fxColor,
       ttl: 0.35,
       maxTtl: 0.35,
+    });
+    this.onCombatEvent?.({
+      kind: isCounter ? 'counter' : 'hit',
+      x: victim.x,
+      y: victim.y + 1.2,
+      z: victim.z,
+      color: fxColor,
     });
     if ((attacker.isPlayer || victim.isPlayer) && !isCounter) {
       playSfx(() => soundEngine.playHit());
     }
 
     if (victim.focus <= 0) {
+      this.onCombatEvent?.({
+        kind: 'ko',
+        x: victim.x,
+        y: victim.y + 1.3,
+        z: victim.z,
+        color: '#f59e0b',
+      });
       attacker.duelsWon += 1;
       attacker.knowledgePoints += Math.round(125 * this.xpMultiplier);
       if (attacker.isPlayer) this.coinsInMatch += 50;
@@ -2147,6 +2310,29 @@ export class MatchEngine {
   }
 
   private eliminateOrDown(victim: ExplorerState, winner: ExplorerState): void {
+    if (this.mode === 'explore' && victim.isPlayer) {
+      // Drop ONLY temporary match-scavenged gear; recover safely inside Home Safe Quarter
+      this.dropGear(victim);
+      victim.tools = [
+        { uid: nextUid('it'), itemId: 'pencil', level: 1 },
+        { uid: nextUid('it'), itemId: 'notebook', level: 1 },
+      ];
+      victim.backpack = { uid: nextUid('bp'), itemId: 'school-bag', level: 1 };
+      this.recomputeFocusCap(victim);
+      victim.focus = Math.round(victim.maxFocus * 0.75);
+      victim.shield = 40;
+      victim.x = -36;
+      victim.y = 0;
+      victim.z = 48;
+      this.pushEvent(
+        'info',
+        'عدت إلى منطقتك التعليمية الآمنة! حافظت على أدوات منزلك الدائمة وسقطت فقط الغنائم المؤقتة.',
+        'Returned safely to your Home Quarter! Permanent assets intact; only temporary loot dropped.',
+        6,
+      );
+      return;
+    }
+
     const hasAliveMate = this.explorers.some(
       (e) => e.teamId === victim.teamId && e.id !== victim.id && e.status === 'alive',
     );
@@ -2170,6 +2356,9 @@ export class MatchEngine {
     victim.focus = 0;
     victim.shield = 0;
     this.dropGear(victim);
+    if (this.mode === 'explore' && !victim.isPlayer) {
+      this.exploreRespawnTimers.set(victim.id, 12);
+    }
     if (winner.id !== victim.id && !winner.isPlayer) {
       winner.gearCaptured += 1;
     }
@@ -2383,14 +2572,27 @@ export class MatchEngine {
       }
     }
 
-    // 7. Player's Private Home ("منزل المستكشف") doorway / interior
-    if (Math.hypot(-36 - p.x, 56 - p.z) <= 6.2 && p.y < 3.5) {
+    // 7. Player's Private Home ("منزل المستكشف") doorway / porch / interior
+    if (Math.hypot(-36 - p.x, 56 - p.z) <= 10.2 && p.y < 3.5) {
       return {
         kind: 'home',
         id: 'player-home',
         labelAr: 'إدارة منزلك وغرفة الكؤوس (E)',
         labelEn: 'Customize My Home & Trophies (E)',
       };
+    }
+
+    // 7b. Enterable Civic & Educational Building Interiors (supports Floor 1 & Floor 2 decks)
+    if (p.y < 4.5) {
+      const buildingStation = findNearestBuildingStation(p.x, p.z);
+      if (buildingStation) {
+        return {
+          kind: 'building',
+          id: buildingStation.id,
+          labelAr: buildingStation.labelAr,
+          labelEn: buildingStation.labelEn,
+        };
+      }
     }
 
     // 8. Share spare tool with nearby teammate
@@ -2405,6 +2607,17 @@ export class MatchEngine {
     }
 
     return null;
+  }
+
+  public interactWithCitizenTip(citizenIndex: number): { ar: string; en: string } {
+    const p = this.getPlayer();
+    const tip = getCitizenStudyTip(citizenIndex);
+    if (p && p.status === 'alive') {
+      p.focus = Math.min(p.maxFocus, p.focus + 6);
+    }
+    this.pushEvent('info', tip.ar, tip.en, 4.5);
+    playSfx(() => soundEngine.playPing());
+    return tip;
   }
 
   public tick(dt: number, paused: boolean): void {
@@ -2476,10 +2689,15 @@ export class MatchEngine {
       }
       if (e.shieldActiveTimer > 0) e.shieldActiveTimer = Math.max(0, e.shieldActiveTimer - dt);
       if (e.perfectShieldWindow > 0) e.perfectShieldWindow = Math.max(0, e.perfectShieldWindow - dt);
+      if (e.dodgeWindow > 0) e.dodgeWindow = Math.max(0, e.dodgeWindow - dt);
+      if (e.dodgeCooldown > 0) e.dodgeCooldown = Math.max(0, e.dodgeCooldown - dt);
       if (e.revealTimer > 0) e.revealTimer = Math.max(0, e.revealTimer - dt);
       if (e.castTimer > 0) e.castTimer = Math.max(0, e.castTimer - dt);
       if (e.aiShieldCooldown > 0) e.aiShieldCooldown = Math.max(0, e.aiShieldCooldown - dt);
       if (e.aiDroneCooldown > 0) e.aiDroneCooldown = Math.max(0, e.aiDroneCooldown - dt);
+      if (e.isPlayer && e.status === 'alive' && this.appliedSynergy.focusRegenPerSec > 0) {
+        e.focus = Math.min(e.maxFocus, e.focus + this.appliedSynergy.focusRegenPerSec * dt);
+      }
     }
 
     // Update futuristic Skyship flight
@@ -2583,6 +2801,37 @@ export class MatchEngine {
     }
 
     this.updateBots(dt);
+
+    if (this.phase === 'playing' && this.mode === 'explore' && this.exploreRespawnTimers.size > 0) {
+      const frontierAnchors: readonly [number, number][] = [
+        [46, -42],
+        [86, 4],
+        [-82, 22],
+        [66, 62],
+        [22, -74],
+      ];
+      for (const [botId, rem] of this.exploreRespawnTimers.entries()) {
+        const nextRem = rem - dt;
+        if (nextRem > 0) {
+          this.exploreRespawnTimers.set(botId, nextRem);
+        } else {
+          this.exploreRespawnTimers.delete(botId);
+          const bot = this.explorers.find((ex) => ex.id === botId);
+          if (bot) {
+            const spot = frontierAnchors[Math.floor(Math.random() * frontierAnchors.length)];
+            const safe = findSafeSpawn(spot[0], spot[1], WORLD_HALF_SIZE - 4);
+            bot.status = 'alive';
+            bot.x = safe.x;
+            bot.y = 0;
+            bot.z = safe.z;
+            bot.focus = bot.maxFocus;
+            bot.shield = 50;
+            bot.aiTargetX = safe.x;
+            bot.aiTargetZ = safe.z;
+          }
+        }
+      }
+    }
 
     if (this.phase === 'playing' && this.mode !== 'explore') {
       this.aiBattleTimer -= dt;
@@ -2793,10 +3042,11 @@ export class MatchEngine {
         this.recallTeamMember(e.teamId);
       }
 
-      // Bots fire real-time Logic Beams at close rivals (or active Smart Sparring bot in Explore mode!)
+      // Fair AI Archetype Adaptation: counter visible resonance, evade on low shield, support allies
       const isSparring = this.mode === 'explore' && e.id === this.sparringBotId;
-      if (this.phase === 'playing' && (this.mode !== 'explore' || isSparring) && e.aiDuelCooldown <= 0) {
-        const rival = isSparring
+      const botOutsideSafeZone = this.mode !== 'explore' || !isSafeEducationalCoordinate(e.x, e.z);
+      if (this.phase === 'playing' && (botOutsideSafeZone || isSparring)) {
+        const visibleRival = isSparring
           ? this.getPlayer()
           : this.explorers.find(
               (r) =>
@@ -2804,31 +3054,97 @@ export class MatchEngine {
                 r.teamId !== e.teamId &&
                 r.status === 'alive' &&
                 !r.skydiving &&
-                Math.hypot(r.x - e.x, r.z - e.z) < 18,
+                (this.mode !== 'explore' || !isSafeEducationalCoordinate(r.x, r.z)) &&
+                Math.hypot(r.x - e.x, r.z - e.z) < 20,
             );
-        if (rival && Math.hypot(rival.x - e.x, rival.z - e.z) < 20) {
-          e.aiDuelCooldown = isSparring ? 3.2 : 2.9 + Math.random() * 2.2;
+
+        // Scholar & Strategist bots react ONLY to the rival's visible resonance ring
+        if (visibleRival && (e.aiArchetype === 'scholar' || e.aiArchetype === 'strategist')) {
+          const bestCounter: ResonanceElement =
+            visibleRival.resonance === 'optics'
+              ? 'physics'
+              : visibleRival.resonance === 'energy'
+                ? 'optics'
+                : 'energy';
+          if (e.resonance !== bestCounter && Math.random() < dt * 0.45) {
+            e.resonance = bestCounter;
+          }
+        }
+
+        // Scout & Strategist bots execute fair lateral dodge i-frames when close & pressured
+        if (
+          visibleRival &&
+          (e.aiArchetype === 'scout' || e.aiArchetype === 'strategist') &&
+          e.dodgeCooldown <= 0 &&
+          Math.hypot(visibleRival.x - e.x, visibleRival.z - e.z) < 15 &&
+          e.shield < 55 &&
+          Math.random() < dt * 0.65
+        ) {
+          e.dodgeWindow = 0.34;
+          e.dodgeCooldown = 5.2;
+          const sidestepX = -Math.sin(visibleRival.heading) * e.aiStrafeDir;
+          const sidestepZ = Math.cos(visibleRival.heading) * e.aiStrafeDir;
+          const safe = resolveWorldCollisions(e.x + sidestepX * 2.2, e.z + sidestepZ * 2.2, 0.55, WORLD_HALF_SIZE - 2, e.y);
+          e.x = safe.x;
+          e.z = safe.z;
+          this.pulseFx.push({
+            id: nextUid('aidg'),
+            kind: 'optics',
+            x: e.x,
+            y: e.y + 0.9,
+            z: e.z,
+            maxRadius: 2.0,
+            color: '#2dd4bf',
+            ttl: 0.35,
+            maxTtl: 0.35,
+          });
+        }
+
+        // Guardian bots pulse restorative Focus to nearby living teammates
+        if (e.aiArchetype === 'guardian' && e.aiDroneCooldown <= 0) {
+          const needyMate = this.explorers.find(
+            (m) => m.id !== e.id && m.teamId === e.teamId && m.status === 'alive' && m.focus < m.maxFocus * 0.7 && Math.hypot(m.x - e.x, m.z - e.z) < 11,
+          );
+          if (needyMate) {
+            e.aiDroneCooldown = 11;
+            needyMate.focus = Math.min(needyMate.maxFocus, needyMate.focus + 18);
+            this.pulseFx.push({
+              id: nextUid('aigl'),
+              kind: 'drone',
+              x: e.x,
+              y: e.y + 1.0,
+              z: e.z,
+              maxRadius: 6.5,
+              color: '#34d399',
+              ttl: 0.55,
+              maxTtl: 0.55,
+            });
+          }
+        }
+
+        if (e.aiDuelCooldown <= 0 && visibleRival && Math.hypot(visibleRival.x - e.x, visibleRival.z - e.z) < 20) {
+          e.aiDuelCooldown = isSparring ? 3.2 : (e.aiArchetype === 'scout' ? 2.5 : 3.0) + Math.random() * 1.9;
           e.castTimer = 0.28;
           this.activeBeams.push({
             id: nextUid('abeam'),
             fromX: e.x,
             fromY: e.y + 1.3,
             fromZ: e.z,
-            toX: rival.x,
-            toY: rival.y + 1.2,
-            toZ: rival.z,
-            color: rival.isPlayer ? '#f97316' : RESONANCE_META[e.resonance].color,
+            toX: visibleRival.x,
+            toY: visibleRival.y + 1.2,
+            toZ: visibleRival.z,
+            color: visibleRival.isPlayer ? '#f97316' : RESONANCE_META[e.resonance].color,
             ttl: 0.25,
             maxTtl: 0.25,
           });
           const dmg = isSparring ? 7 : Math.round(9 + stats.knowledgePower * 0.22);
-          if (isSparring && rival.isPlayer && rival.focus - dmg < 18) {
-            rival.focus = rival.maxFocus;
-            rival.shield = 50;
+          if (isSparring && visibleRival.isPlayer && visibleRival.focus - dmg < 18) {
+            visibleRival.focus = visibleRival.maxFocus;
+            visibleRival.shield = 50;
             this.sparringBotId = null;
             this.setCallout('انتهت جولة التدريب — أحسنت! جرب ساحة المواجهات.', 'Sparring round complete — great practice!', '#10b981');
           } else {
-            this.applyEnergyHit(rival, e, dmg);
+            this.applyEnergyHit(visibleRival, e, dmg);
           }
         }
       }
@@ -2924,18 +3240,19 @@ export class MatchEngine {
       return;
     }
 
-    // 7. Engage rival
+    // 7. Engage rival (also active for territorial open-world rivals outside Safe Educational Zones)
     let bestRival: ExplorerState | null = null;
     let bestRivalDist = 36;
     for (const r of this.explorers) {
       if (r.id === bot.id || r.teamId === bot.teamId || r.status !== 'alive' || r.skydiving) continue;
+      if (this.mode === 'explore' && isSafeEducationalCoordinate(r.x, r.z)) continue;
       const d = Math.hypot(r.x - bot.x, r.z - bot.z);
       if (d < bestRivalDist) {
         bestRivalDist = d;
         bestRival = r;
       }
     }
-    if (bestRival && this.mode !== 'explore') {
+    if (bestRival && (this.mode !== 'explore' || !isSafeEducationalCoordinate(bot.x, bot.z))) {
       bot.aiGoal = 'engage';
       bot.aiTargetX = bestRival.x;
       bot.aiTargetZ = bestRival.z;
@@ -2945,8 +3262,21 @@ export class MatchEngine {
     const angle = Math.random() * Math.PI * 2;
     const rad = Math.random() * Math.min(35, this.zone.radius * 0.65);
     bot.aiGoal = 'zone';
-    bot.aiTargetX = this.zone.targetCenterX + Math.cos(angle) * rad;
-    bot.aiTargetZ = this.zone.targetCenterZ + Math.sin(angle) * rad;
+    if (this.mode === 'explore') {
+      const patrolSpots: readonly [number, number][] = [
+        [48, -44],
+        [86, 0],
+        [-84, 24],
+        [66, 64],
+        [26, -76],
+      ];
+      const spot = patrolSpots[bot.teamId % patrolSpots.length];
+      bot.aiTargetX = spot[0] + Math.cos(angle) * 14;
+      bot.aiTargetZ = spot[1] + Math.sin(angle) * 14;
+    } else {
+      bot.aiTargetX = this.zone.targetCenterX + Math.cos(angle) * rad;
+      bot.aiTargetZ = this.zone.targetCenterZ + Math.sin(angle) * rad;
+    }
   }
 
   private simulateAiClash(): void {
@@ -3073,10 +3403,15 @@ export class MatchEngine {
       }
     }
 
+    const activeRegion = findActiveRegionAt(p.x, p.z);
+
     return {
       mode: this.mode,
       mapId: this.mapId,
       phase: this.phase,
+      regionId: activeRegion.id,
+      regionNameAr: activeRegion.nameAr,
+      regionNameEn: activeRegion.nameEn,
       elapsedSeconds: this.elapsedSeconds,
       aliveCount: this.explorers.filter((e) => e.status === 'alive' || e.status === 'downed').length,
       aliveTeams: aliveTeams.size,
@@ -3151,6 +3486,10 @@ export class MatchEngine {
       ),
       abilityTier: getAbilityTierUpgrade(this.activeDiscipline, this.knowledgeProgress),
       lastCombatReport: this.lastCombatReport,
+      isSafeZone: isSafeEducationalCoordinate(p.x, p.z),
+      worldSeed: this.worldSeed,
+      chunkTelemetry: streamChunksAt(p.x, p.z, 1).telemetry,
+      appliedSynergy: this.appliedSynergy,
     };
   }
 

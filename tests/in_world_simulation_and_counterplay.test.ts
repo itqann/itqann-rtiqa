@@ -14,6 +14,10 @@ import {
 import { MatchEngine } from '../src/core/matchEngine.ts';
 
 test('in-world optical mirror bench evaluates bounce angle and exact calibration', () => {
+  const parkRig = getInWorldRigById('rig-park-optic');
+  assert.ok(parkRig, 'expected rig-park-optic');
+  assert.equal(evaluateRigState(parkRig, 42).calibrated, true);
+
   const rig = getInWorldRigById('rig-mirror-plaza');
   assert.ok(rig, 'expected rig-mirror-plaza');
 

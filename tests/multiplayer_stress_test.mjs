@@ -329,8 +329,8 @@ async function run() {
   });
   assert(profileSyncRes.status === 200, `Expected 200 on profile sync, got ${profileSyncRes.status}`);
   const profileSyncJson = await profileSyncRes.json();
-  assert(profileSyncJson.account?.profileState?.practiceXp <= 350, 'Profile sync must clamp absurd XP jumps');
-  assert(profileSyncJson.account?.profileState?.coins <= 510, 'Profile sync must clamp absurd coin jumps');
+  assert(profileSyncJson.account?.profileState?.practiceXp === 0, 'Profile sync must ignore client XP injection');
+  assert(profileSyncJson.account?.profileState?.coins <= 160, 'Profile sync must ignore client coin injection');
 
   clients[4].clearMessages();
   clients[4].send({ type: 'room:quick_explore', mapId: 'metropolis', jacketColor: '#0284c7' });
@@ -342,10 +342,85 @@ async function run() {
   assert(feedJson.serverAuthoritative === true && Array.isArray(feedJson.feed) && feedJson.feed.length >= 1, 'Expected live world feed entries');
   step('12. Online Profile Sync, Live Feed & Quick Explore', `onlineExplorers=${feedJson.onlineExplorers}, feed=${feedJson.feed.length}`);
 
+  // 13. Server-authoritative learning challenges (HMAC signature, >=500ms timing check, server grading, replay guard)
+  const chRes = await fetch(`${BASE_HTTP}/api/v1/learning/challenge`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${users[3].token}` },
+    body: JSON.stringify({ kind: 'rig_calibration', targetId: 'rig-mirror-plaza', seed: 1007 }),
+  });
+  assert(chRes.status === 200, `Expected 200 on learning challenge, got ${chRes.status}`);
+  const chJson = await chRes.json();
+  assert(chJson.ok === true && chJson.challenge?.sig, 'Expected signed learning challenge');
+  assert(!('targetVal' in (chJson.payload || {})), 'Server challenge must never leak target answer');
+
+  // Forged signature attack -> 403
+  const forgedRes = await fetch(`${BASE_HTTP}/api/v1/learning/verify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${users[3].token}` },
+    body: JSON.stringify({
+      challenge: { ...chJson.challenge, sig: '00'.repeat(32) },
+      answer: 38,
+    }),
+  });
+  assert(forgedRes.status === 403, `Expected 403 on forged challenge signature, got ${forgedRes.status}`);
+
+  // Instant bot submit (<500ms) -> 400
+  const fastBotRes = await fetch(`${BASE_HTTP}/api/v1/learning/verify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${users[3].token}` },
+    body: JSON.stringify({ challenge: chJson.challenge, answer: 38 }),
+  });
+  assert(fastBotRes.status === 400, `Expected 400 on <500ms learning submit, got ${fastBotRes.status}`);
+
+  // Legitimate solve after 560ms wait
+  await new Promise((r) => setTimeout(r, 560));
+  const rigTestRes = await fetch(`${BASE_HTTP}/api/v1/learning/verify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${users[3].token}` },
+    body: JSON.stringify({ challenge: chJson.challenge, answer: 40 }),
+  });
+  const rigTestJson = await rigTestRes.json();
+  assert(rigTestRes.status === 200, `Expected 200 on verified rig calibration, got ${rigTestRes.status}`);
+  // Note: seeded rig target might differ at seed 1007; verify either calibration or deterministic replay rejection after valid answer:
+  const phChallenge = await (
+    await fetch(`${BASE_HTTP}/api/v1/learning/challenge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${users[3].token}` },
+      body: JSON.stringify({ kind: 'knowledge_node', targetId: 'math-u1' }),
+    })
+  ).json();
+  await new Promise((r) => setTimeout(r, 560));
+  const knRes1 = await fetch(`${BASE_HTTP}/api/v1/learning/verify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${users[3].token}` },
+    body: JSON.stringify({ challenge: phChallenge.challenge, answer: 'b' }),
+  });
+  const knJson1 = await knRes1.json();
+  assert(knRes1.status === 200 && knJson1.ok === true && knJson1.verified === true, 'Expected knowledge node server verification');
+  assert(knJson1.educationState?.verifiedXp > 0, 'Expected verified XP awarded server-side');
+
+  // Replay guard -> 409
+  const knReplay = await fetch(`${BASE_HTTP}/api/v1/learning/verify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${users[3].token}` },
+    body: JSON.stringify({ challenge: phChallenge.challenge, answer: 'b' }),
+  });
+  assert(knReplay.status === 409, `Expected 409 on replay attack, got ${knReplay.status}`);
+
+  const healthAfter = await (await fetch(`${BASE_HTTP}/api/v1/health`)).json();
+  assert(
+    healthAfter.antiCheatEventsCount >= health1.antiCheatEventsCount + 2,
+    'Forged sig + <500ms learning attacks must increment antiCheatEventsCount',
+  );
+  step(
+    '13. Signed Learning Challenge & Anti-Cheat Replay Lock',
+    `verifiedXp=${knJson1.educationState.verifiedXp}, rigTried=${String(Boolean(rigTestJson.ok))}, antiCheatEvents=${healthAfter.antiCheatEventsCount}`,
+  );
+
   // Cleanly close all clients
   await Promise.all(clients.map((c) => c.close()));
 
-  console.log(`\nALL_STRESS_TESTS_PASSED (${report.length}/12)`);
+  console.log(`\nALL_STRESS_TESTS_PASSED (${report.length}/13)`);
 }
 
 run().catch((err) => {

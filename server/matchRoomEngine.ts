@@ -84,6 +84,9 @@ export interface AuthParticipant {
   distanceMeters: number;
   downedTimer: number;
   shieldWindowUntil: number;
+  dodgeWindowUntil: number;
+  dodgeCooldown: number;
+  perfectEvades: number;
   overchargeUntil: number;
   cooldowns: [number, number, number, number];
   jacketColor: string;
@@ -139,6 +142,7 @@ export interface AuthoritativeMatchResult {
     duelsWon: number;
     rescues: number;
     countersTriggered: number;
+    perfectEvades: number;
     verifiedXp: number;
     ratingDelta: number;
   }[];
@@ -246,6 +250,9 @@ export class AuthoritativeRoom {
       distanceMeters: 0,
       downedTimer: 0,
       shieldWindowUntil: 0,
+      dodgeWindowUntil: 0,
+      dodgeCooldown: 0,
+      perfectEvades: 0,
       overchargeUntil: 0,
       cooldowns: [0, 0, 0, 0],
       jacketColor: jacketColor.slice(0, 12) || '#1f6f7e',
@@ -368,6 +375,9 @@ export class AuthoritativeRoom {
           distanceMeters: 0,
           downedTimer: 0,
           shieldWindowUntil: 0,
+          dodgeWindowUntil: 0,
+          dodgeCooldown: 0,
+          perfectEvades: 0,
           overchargeUntil: 0,
           cooldowns: [0, 0, 0, 0],
           jacketColor: '#475569',
@@ -397,9 +407,9 @@ export class AuthoritativeRoom {
     if (!p || p.status === 'eliminated') return false;
     const now = Date.now();
     const dt = Math.max(0.05, (now - p.lastMoveAt) / 1000);
-    const nx = Math.max(-84, Math.min(84, Number(nxRaw) || 0));
+    const nx = Math.max(-128, Math.min(128, Number(nxRaw) || 0));
     const ny = Math.max(-2, Math.min(80, Number(nyRaw) || 0));
-    const nz = Math.max(-84, Math.min(84, Number(nzRaw) || 0));
+    const nz = Math.max(-128, Math.min(128, Number(nzRaw) || 0));
     const dist = Math.hypot(nx - p.x, nz - p.z);
     const maxSpeed = p.y > 10 ? 55 : 28; // allow skydiving & vehicles
 
@@ -442,6 +452,19 @@ export class AuthoritativeRoom {
     if (crate.itemId === 'shield-cell') p.shield = Math.min(p.maxShield, p.shield + 45);
     this.broadcast({ type: 'loot:opened', lootId: crate.id, byId: id, kpGain: crate.kp });
     return { ok: true, item: crate };
+  }
+
+  public handleDodge(id: string): { ok: boolean; error?: string; cooldown?: number } {
+    const p = this.participants.get(id);
+    if (!p || p.status !== 'alive' || this.phase !== 'playing') return { ok: false, error: 'invalid_state' };
+    if (p.dodgeCooldown > 0) {
+      return { ok: false, error: 'cooldown', cooldown: Number(p.dodgeCooldown.toFixed(2)) };
+    }
+    const now = Date.now();
+    p.dodgeWindowUntil = now + 380;
+    p.dodgeCooldown = 1.35;
+    this.broadcast({ type: 'fx:pulse', kind: 'dodge', byId: id, x: p.x, z: p.z, color: '#2dd4bf' });
+    return { ok: true, cooldown: p.dodgeCooldown };
   }
 
   public handleAbilityCast(
@@ -540,6 +563,14 @@ export class AuthoritativeRoom {
       (isCounter ? 1.6 : 1.0) *
       (isOvercharge ? 1.45 : 1.0) *
       envMult;
+
+    // Server-authoritative Perfect Evade (Dodge I-Frames) check!
+    if (now < target.dodgeWindowUntil) {
+      target.perfectEvades += 1;
+      target.focus = Math.min(target.maxFocus, target.focus + 8);
+      this.broadcast({ type: 'combat:event', kind: 'evade', attackerId: id, defenderId: target.id, amount: 0, equalized });
+      return { ok: true, equalized, mechanic: 'perfect_evade' };
+    }
 
     // Perfect Shield Deflect check!
     if (now < target.shieldWindowUntil) {
@@ -899,6 +930,7 @@ export class AuthoritativeRoom {
     const now = Date.now();
     for (const p of this.participants.values()) {
       for (let i = 0; i < 4; i++) p.cooldowns[i] = Math.max(0, p.cooldowns[i] - dt);
+      if (p.dodgeCooldown > 0) p.dodgeCooldown = Math.max(0, p.dodgeCooldown - dt);
 
       // Reconnect timeout cleanup after 90s
       if (!p.connected && p.disconnectedAt && now - p.disconnectedAt > 90_000) {
@@ -988,16 +1020,28 @@ export class AuthoritativeRoom {
       bot.gearCount += 1;
     }
 
-    // Counter-switching scholar bots & reactive beam attacks
+    // Fair tactical server bots: counter visible resonance, evade, shield, drone heal & optics flash
     const rival = this.findNearestRival(bot, 22);
-    if (rival && bot.cooldowns[0] <= 0) {
+    if (rival) {
       if (bot.archetype === 'scholar' || bot.archetype === 'strategist') {
         const counter: ResonanceElement = rival.resonance === 'optics' ? 'physics' : rival.resonance === 'energy' ? 'optics' : 'energy';
         bot.resonance = counter;
       }
-      if (bot.shield < 30 && bot.cooldowns[1] <= 0) {
+      if (
+        (bot.archetype === 'scout' || bot.archetype === 'strategist') &&
+        bot.dodgeCooldown <= 0 &&
+        bot.shield < 45 &&
+        Math.hypot(rival.x - bot.x, rival.z - bot.z) < 14 &&
+        Math.random() < dt * 0.55
+      ) {
+        this.handleDodge(bot.id);
+      } else if (bot.focus < 45 && bot.cooldowns[3] <= 0) {
+        this.handleAbilityCast(bot.id, 4);
+      } else if (bot.shield < 30 && bot.cooldowns[1] <= 0) {
         this.handleAbilityCast(bot.id, 2);
-      } else {
+      } else if (Math.hypot(rival.x - bot.x, rival.z - bot.z) < 12 && bot.cooldowns[2] <= 0 && bot.archetype === 'strategist') {
+        this.handleAbilityCast(bot.id, 3);
+      } else if (bot.cooldowns[0] <= 0) {
         this.handleAbilityCast(bot.id, 1, rival.id);
       }
     }
@@ -1036,6 +1080,7 @@ export class AuthoritativeRoom {
         duelsWon: p.duelsWon,
         rescues: p.rescues,
         countersTriggered: p.countersTriggered,
+        perfectEvades: p.perfectEvades,
         verifiedXp,
         ratingDelta,
       });
@@ -1098,6 +1143,8 @@ export class AuthoritativeRoom {
       knowledgePower: Math.round(p.knowledgePower),
       duelsWon: p.duelsWon,
       rescues: p.rescues,
+      perfectEvades: p.perfectEvades,
+      dodgeCooldown: Number(p.dodgeCooldown.toFixed(2)),
       gearCount: p.gearCount,
       jacketColor: p.jacketColor,
       lastMoveAt: p.lastMoveAt,

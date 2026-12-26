@@ -107,12 +107,17 @@ export interface PlayerProfile {
   audioMuted: boolean;
   touchScale: number;
   touchOpacity: number;
+  touchHandedness: 'right' | 'left';
+  touchActionOffsetX: number;
+  touchActionOffsetY: number;
+  aimAssistStrength: number;
   cameraSensitivity: number;
   knowledgeNodes: KnowledgeProgressMap;
   customTools: CustomToolSpec[];
   activeCustomToolId: string | null;
   weaknessStats: WeaknessStatsMap;
   lastLossDiagnosis: LossDiagnosisReport | null;
+  rareTools: string[];
 }
 
 const PROFILE_KEY_V3 = 'rtiqa-world.profile.v3';
@@ -178,12 +183,17 @@ export function createDefaultProfile(): PlayerProfile {
     audioMuted: false,
     touchScale: 1.0,
     touchOpacity: 0.85,
+    touchHandedness: 'right',
+    touchActionOffsetX: 0,
+    touchActionOffsetY: 0,
+    aimAssistStrength: 0.55,
     cameraSensitivity: 1.0,
     knowledgeNodes: {},
     customTools: [],
     activeCustomToolId: null,
     weaknessStats: {},
     lastLossDiagnosis: null,
+    rareTools: [],
   };
 }
 
@@ -206,6 +216,7 @@ export function parseProfilePayload(raw: string | null): PlayerProfile {
       pantsColor: typeof parsed.appearance?.pantsColor === 'string' ? parsed.appearance.pantsColor : base.appearance.pantsColor,
       headwear: parsed.appearance?.headwear ?? base.appearance.headwear,
       eyewear: parsed.appearance?.eyewear ?? base.appearance.eyewear,
+      outfitStyle: parsed.appearance?.outfitStyle ?? base.appearance.outfitStyle,
       shoeStyle: parsed.appearance?.shoeStyle ?? base.appearance.shoeStyle,
       shoeColor: typeof parsed.appearance?.shoeColor === 'string' ? parsed.appearance.shoeColor : base.appearance.shoeColor,
       parachuteSkin: parsed.appearance?.parachuteSkin ?? base.appearance.parachuteSkin,
@@ -360,6 +371,19 @@ export function parseProfilePayload(raw: string | null): PlayerProfile {
         typeof parsed.touchOpacity === 'number' && Number.isFinite(parsed.touchOpacity)
           ? Math.max(0.4, Math.min(1.0, parsed.touchOpacity))
           : 0.85,
+      touchHandedness: parsed.touchHandedness === 'left' ? 'left' : 'right',
+      touchActionOffsetX:
+        typeof parsed.touchActionOffsetX === 'number' && Number.isFinite(parsed.touchActionOffsetX)
+          ? Math.max(-40, Math.min(40, Math.round(parsed.touchActionOffsetX)))
+          : 0,
+      touchActionOffsetY:
+        typeof parsed.touchActionOffsetY === 'number' && Number.isFinite(parsed.touchActionOffsetY)
+          ? Math.max(-20, Math.min(40, Math.round(parsed.touchActionOffsetY)))
+          : 0,
+      aimAssistStrength:
+        typeof parsed.aimAssistStrength === 'number' && Number.isFinite(parsed.aimAssistStrength)
+          ? Math.max(0, Math.min(1, parsed.aimAssistStrength))
+          : 0.55,
       cameraSensitivity:
         typeof parsed.cameraSensitivity === 'number' && Number.isFinite(parsed.cameraSensitivity)
           ? Math.max(0.5, Math.min(1.8, parsed.cameraSensitivity))
@@ -381,6 +405,9 @@ export function parseProfilePayload(raw: string | null): PlayerProfile {
         parsed.lastLossDiagnosis && typeof parsed.lastLossDiagnosis === 'object'
           ? (parsed.lastLossDiagnosis as LossDiagnosisReport)
           : null,
+      rareTools: Array.isArray(parsed.rareTools)
+        ? Array.from(new Set(parsed.rareTools.filter((s): s is string => typeof s === 'string'))).slice(0, 24)
+        : [],
     };
   } catch {
     return createDefaultProfile();

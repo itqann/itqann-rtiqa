@@ -5,6 +5,7 @@ import {
   HAIR_PALETTE,
   HeadwearId,
   JACKET_PALETTE,
+  OUTFIT_OPTIONS,
   PARACHUTE_SKIN_OPTIONS,
   SHOE_OPTIONS,
   SHOE_PALETTE,
@@ -107,7 +108,27 @@ export function CharacterStudioModal({
           </div>
 
           <div>
-            <div className="mb-1.5 text-xs text-slate-300">{arabic ? 'سترة المستكشف' : 'Outfit Jacket'}</div>
+            <div className="mb-1.5 text-xs text-slate-300">{arabic ? 'زي الشخصية والملابس' : 'Outfit Style'}</div>
+            <div className="flex flex-wrap gap-1.5">
+              {OUTFIT_OPTIONS.map((o) => (
+                <button
+                  key={o.id}
+                  type="button"
+                  onClick={() => onChange({ ...appearance, outfitStyle: o.id })}
+                  className={`cursor-pointer rounded px-2.5 py-1.5 text-xs font-semibold ${
+                    (appearance.outfitStyle ?? 'explorer-jacket') === o.id
+                      ? 'bg-teal-500 text-slate-950'
+                      : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                  }`}
+                >
+                  {arabic ? o.nameAr : o.nameEn}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="mb-1.5 text-xs text-slate-300">{arabic ? 'لون السترة والزي' : 'Outfit Jacket'}</div>
             <div className="flex gap-2">
               {JACKET_PALETTE.map((c) => (
                 <button

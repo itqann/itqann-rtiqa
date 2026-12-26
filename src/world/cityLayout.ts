@@ -1,5 +1,17 @@
 import { ChallengeKind } from '../core/challenges';
 
+export interface BuildingFloor2 {
+  readonly y: number;
+  readonly stairsMinX: number;
+  readonly stairsMaxX: number;
+  readonly stairsMinZ: number;
+  readonly stairsMaxZ: number;
+  readonly deckMinX: number;
+  readonly deckMaxX: number;
+  readonly deckMinZ: number;
+  readonly deckMaxZ: number;
+}
+
 export interface BuildingCollider {
   id: string;
   x: number;
@@ -7,11 +19,28 @@ export interface BuildingCollider {
   halfW: number;
   halfD: number;
   height: number;
-  kind: 'academy' | 'library' | 'lab' | 'tower' | 'house' | 'energy' | 'observatory' | 'home' | 'heritage' | 'skyport' | 'harbor';
+  kind:
+    | 'academy'
+    | 'library'
+    | 'lab'
+    | 'tower'
+    | 'house'
+    | 'energy'
+    | 'observatory'
+    | 'home'
+    | 'heritage'
+    | 'skyport'
+    | 'harbor'
+    | 'market'
+    | 'hospital'
+    | 'farm'
+    | 'factory'
+    | 'vault';
   color: number;
   accent: number;
   enterable?: boolean;
   doorSide?: 'south' | 'north' | 'east' | 'west';
+  floor2?: BuildingFloor2;
 }
 
 export interface RecallStationDef {
@@ -60,10 +89,27 @@ export interface WallSegment {
 
 export const RIVER_Z_CENTER = 14;
 export const RIVER_HALF_WIDTH = 5.2;
-export const BRIDGE_X_CENTERS = [0, -34, 34] as const;
+export const BRIDGE_X_CENTERS = [0, -34, 34, -84, 84] as const;
 export const BRIDGE_HALF_WIDTH = 4.5;
-export const TRAIN_LOOP_HALF_X = 72;
-export const TRAIN_LOOP_HALF_Z = 72;
+export const TRAIN_LOOP_HALF_X = 110;
+export const TRAIN_LOOP_HALF_Z = 110;
+
+export interface SkyTrainStationDef {
+  readonly id: string;
+  readonly x: number;
+  readonly z: number;
+  readonly rotY: number;
+  readonly accentHex: number;
+  readonly nameAr: string;
+  readonly nameEn: string;
+}
+
+export const WORLD_SKYTRAIN_STATIONS: readonly SkyTrainStationDef[] = [
+  { id: 'st-north', x: 0, z: -115, rotY: 0, accentHex: 0x8b5cf6, nameAr: 'محطة قطار المرصد', nameEn: 'Observatory Rail Station' },
+  { id: 'st-south', x: 0, z: 115, rotY: Math.PI, accentHex: 0xf59e0b, nameAr: 'محطة القطار الجنوبية', nameEn: 'South Village Station' },
+  { id: 'st-east', x: 115, z: 0, rotY: -Math.PI / 2, accentHex: 0x10b981, nameAr: 'محطة وادي الرياضيات', nameEn: 'Math Valley Station' },
+  { id: 'st-west', x: -115, z: 0, rotY: Math.PI / 2, accentHex: 0x0ea5e9, nameAr: 'محطة الميناء والطبيعة', nameEn: 'Harbor Sanctuary Station' },
+];
 
 export function getTrainPose(elapsedSeconds: number): { x: number; z: number; heading: number } {
   const perimeter = (TRAIN_LOOP_HALF_X * 2 + TRAIN_LOOP_HALF_Z * 2) * 2;
@@ -222,6 +268,102 @@ export const WORLD_NPCS: readonly WorldNpcDef[] = [
     greetingEn: 'Light carries cosmic secrets of distant stars! Let us align the observatory lenses.',
     colorHex: '#8b5cf6',
   },
+  {
+    id: 'npc-merchant-souq',
+    nameAr: 'التاجرة لبنى — سوق العلم والأرقام',
+    nameEn: 'Merchant Lubna · Science Market',
+    role: 'attendant',
+    homeX: -14,
+    homeZ: 40.5,
+    patrolRadius: 2.6,
+    challengeKind: 'bridge',
+    questId: 'quest-souq-trade-scale',
+    questTitleAr: 'معايرة ميزان السوق العلمي',
+    questTitleEn: 'Science Market Scale Calibration',
+    greetingAr: 'أهلًا بك في سوق العلم! نحتاج ضبط موازين التجارة والكتل بدقة رياضية.',
+    greetingEn: 'Welcome to the Science Market! Let us balance trade masses and arithmetic ratios.',
+    colorHex: '#f59e0b',
+  },
+  {
+    id: 'npc-scholar-obs',
+    nameAr: 'أ. مازن — مرصد الجامعة والفلك',
+    nameEn: 'Prof. Mazen · University Observatory',
+    role: 'mentor',
+    homeX: 0,
+    homeZ: -47.5,
+    patrolRadius: 2.5,
+    challengeKind: 'triangulation',
+    questId: 'quest-university-cosmos',
+    questTitleAr: 'تتبع مدارات المرصد والجامعة',
+    questTitleEn: 'University Observatory Orbital Lock',
+    greetingAr: 'مرحبًا بك في مرصد الجامعة المفتوح! ادخل القبة وتفقد الطابق العلوي والمنظار.',
+    greetingEn: 'Welcome to the enterable University Observatory! Climb inside to inspect the upper dome deck.',
+    colorHex: '#6366f1',
+  },
+  {
+    id: 'npc-doctor-clinic',
+    nameAr: 'د. سماح — المستشفى العلمي',
+    nameEn: 'Dr. Samah · Science Clinic',
+    role: 'mentor',
+    homeX: -64,
+    homeZ: -26,
+    patrolRadius: 2.6,
+    challengeKind: 'chemistry',
+    questId: 'quest-clinic-biology',
+    questTitleAr: 'فحص التوازن الحيوي بالعيادة',
+    questTitleEn: 'Medical Clinic Bio-Balance',
+    greetingAr: 'أهلًا بك في المستشفى العلمي! نفحص هنا الخلايا والغذاء والتركيز الحيوي بالعلم.',
+    greetingEn: 'Welcome to the Science Medical Clinic! Here we test cellular biology and safe recovery.',
+    colorHex: '#ec4899',
+  },
+  {
+    id: 'npc-botanist-farm',
+    nameAr: 'م. زيد — المزرعة الزجاجية',
+    nameEn: 'Botanist Zaid · Smart Bio-Farm',
+    role: 'scholar',
+    homeX: 82,
+    homeZ: -4,
+    patrolRadius: 2.8,
+    challengeKind: 'water',
+    questId: 'quest-smart-farm',
+    questTitleAr: 'توازن البناء الضوئي بالمزرعة',
+    questTitleEn: 'Smart Greenhouse Photosynthesis',
+    greetingAr: 'المزرعة الزجاجية تربط وادي الرياضيات بالزراعة الذكية! تفقد القناطر ثم ادخل المزرعة.',
+    greetingEn: 'Our Smart Greenhouse blends Math Valley aqueducts with hydroponic ecology!',
+    colorHex: '#10b981',
+  },
+  {
+    id: 'npc-chief-factory',
+    nameAr: 'م. منصور — المصنع النظيف',
+    nameEn: 'Eng. Mansour · Harbor Eco-Factory',
+    role: 'attendant',
+    homeX: -94,
+    homeZ: 24,
+    patrolRadius: 2.8,
+    challengeKind: 'bridge',
+    questId: 'quest-eco-factory',
+    questTitleAr: 'تصنيع مرشحات المياه النظيفة',
+    questTitleEn: 'Clean Eco-Factory Filtration',
+    greetingAr: 'مصنعنا النظيف يعمل بطاقة الرياح والمياه لتطوير معدات تنقية النهر والمدينة.',
+    greetingEn: 'Our Clean Eco-Factory uses wind energy to build safe purifiers for the whole city.',
+    colorHex: '#0ea5e9',
+  },
+  {
+    id: 'npc-keeper-vault',
+    nameAr: 'الباحث قيس — المختبر السري',
+    nameEn: 'Keeper Qays · Quantum Vault',
+    role: 'archaeologist',
+    homeX: 84,
+    homeZ: -77,
+    patrolRadius: 2.2,
+    challengeKind: 'coding',
+    questId: 'quest-hidden-vault',
+    questTitleAr: 'فك شيفرة المختبر السري المخفي',
+    questTitleEn: 'Hidden Quantum Vault Decryption',
+    greetingAr: 'لقد عثرت على المختبر المخفي في أقصى الشمال الشرقي! شيفرته مرتبطة بملحمة النور الكبرى.',
+    greetingEn: 'You discovered the hidden north-east Quantum Vault! Its terminal links to the Grand Light Odyssey.',
+    colorHex: '#a855f7',
+  },
 ];
 
 export const WORLD_RELICS: readonly WorldRelicDef[] = [
@@ -275,50 +417,103 @@ export const WORLD_RELICS: readonly WorldRelicDef[] = [
     z: -28,
     colorHex: '#fbbf24',
   },
+  {
+    id: 'relic-farm-emerald-seed',
+    nameAr: 'بذرة الزمرد الحيوية',
+    nameEn: 'Emerald Bio-Seed Crystal',
+    clueAr: 'المزرعة الزجاجية بوادي الرياضيات شرقًا',
+    clueEn: 'Inside Smart Bio-Farm East Valley',
+    x: 92,
+    z: -4,
+    colorHex: '#10b981',
+  },
+  {
+    id: 'relic-quantum-prism',
+    nameAr: 'منشور المختبر الكمي السري',
+    nameEn: 'Hidden Quantum Vault Prism',
+    clueAr: 'المختبر السري المخفي شمال شرق الجبال',
+    clueEn: 'Inside Hidden Quantum Vault NE Ridge',
+    x: 84,
+    z: -86,
+    colorHex: '#a855f7',
+  },
 ];
 
 export const CITY_BUILDINGS: readonly BuildingCollider[] = [
-  // Enterable Grand Science Academy (open interior + stairs to rooftop!)
+  // Enterable Grand Science Academy (2-story interior + staircase + walkable rooftop!)
   {
     id: 'academy-main',
     x: 0,
     z: -6,
     halfW: 10.5,
     halfD: 8.5,
-    height: 7.2,
+    height: 7.4,
     kind: 'academy',
     color: 0xe6e4db,
     accent: 0x0d9488,
     enterable: true,
     doorSide: 'south',
+    floor2: {
+      y: 3.45,
+      stairsMinX: -9.5,
+      stairsMaxX: -6.8,
+      stairsMinZ: -2.0,
+      stairsMaxZ: 4.5,
+      deckMinX: -9.8,
+      deckMaxX: 9.8,
+      deckMinZ: -7.8,
+      deckMaxZ: -2.0,
+    },
   },
-  // Enterable Grand Library Hall (open interior + rooftop)
+  // Enterable Grand Library Hall (2-story archive balcony + interior stairs)
   {
     id: 'lib-main',
     x: -40,
     z: -28,
     halfW: 9.0,
     halfD: 7.0,
-    height: 6.8,
+    height: 7.0,
     kind: 'library',
     color: 0xdccfc0,
     accent: 0xb45309,
     enterable: true,
     doorSide: 'south',
+    floor2: {
+      y: 3.35,
+      stairsMinX: -8.1,
+      stairsMaxX: -5.6,
+      stairsMinZ: -1.5,
+      stairsMaxZ: 4.0,
+      deckMinX: -8.3,
+      deckMaxX: 8.3,
+      deckMinZ: -6.3,
+      deckMaxZ: -1.5,
+    },
   },
-  // Enterable Innovation Lab Pavilion
+  // Enterable Innovation Lab Pavilion (2-story robotics observation deck)
   {
     id: 'lab-hangar',
     x: 32,
     z: -44,
     halfW: 8.5,
     halfD: 6.5,
-    height: 6.4,
+    height: 6.8,
     kind: 'lab',
     color: 0xc9d4d8,
     accent: 0x06b6d4,
     enterable: true,
     doorSide: 'south',
+    floor2: {
+      y: 3.25,
+      stairsMinX: -7.6,
+      stairsMaxX: -5.2,
+      stairsMinZ: -1.4,
+      stairsMaxZ: 3.8,
+      deckMinX: -7.8,
+      deckMaxX: 7.8,
+      deckMinZ: -5.8,
+      deckMaxZ: -1.4,
+    },
   },
   // Enterable Energy Station Hall
   {
@@ -370,14 +565,112 @@ export const CITY_BUILDINGS: readonly BuildingCollider[] = [
   { id: 'lib-hall', x: -28, z: -48, halfW: 6, halfD: 5, height: 12, kind: 'tower', color: 0xb9ccd4, accent: 0x0284c7 },
   { id: 'lab-tower-1', x: 42, z: -26, halfW: 6, halfD: 6, height: 20, kind: 'tower', color: 0x8ea7b5, accent: 0x06b6d4 },
   { id: 'lab-tower-2', x: 56, z: -16, halfW: 5.5, halfD: 5.5, height: 15, kind: 'lab', color: 0xaabcc6, accent: 0x14b8a6 },
-  { id: 'obs-base', x: 0, z: -56, halfW: 6, halfD: 6, height: 7.5, kind: 'observatory', color: 0xd8dce0, accent: 0xf59e0b },
+  // Enterable University & Astronomical Observatory Hall (2-story planetarium gallery!)
+  {
+    id: 'obs-base',
+    x: 0,
+    z: -56,
+    halfW: 6.4,
+    halfD: 6.0,
+    height: 7.4,
+    kind: 'observatory',
+    color: 0xd8dce0,
+    accent: 0xf59e0b,
+    enterable: true,
+    doorSide: 'south',
+    floor2: {
+      y: 3.3,
+      stairsMinX: -5.6,
+      stairsMaxX: -3.5,
+      stairsMinZ: -1.2,
+      stairsMaxZ: 3.5,
+      deckMinX: -5.7,
+      deckMaxX: 5.7,
+      deckMinZ: -5.3,
+      deckMaxZ: -1.2,
+    },
+  },
+  // Enterable Science Market Hall ("سوق العلم والمعرفة") across residential avenue from Home
+  {
+    id: 'market-souq',
+    x: -14,
+    z: 48,
+    halfW: 6.4,
+    halfD: 5.0,
+    height: 5.6,
+    kind: 'market',
+    color: 0xe6d8c3,
+    accent: 0xd97706,
+    enterable: true,
+    doorSide: 'north',
+  },
+  // NEW Enterable Science Medical Clinic & Biology Wing
+  {
+    id: 'hospital-clinic',
+    x: -74,
+    z: -26,
+    halfW: 7.5,
+    halfD: 6.0,
+    height: 6.6,
+    kind: 'hospital',
+    color: 0xf1f5f9,
+    accent: 0xec4899,
+    enterable: true,
+    doorSide: 'east',
+  },
+  // NEW Enterable Smart Bio-Farm Greenhouse in Math Valley
+  {
+    id: 'farm-greenhouse',
+    x: 92,
+    z: -4,
+    halfW: 8.0,
+    halfD: 6.5,
+    height: 6.2,
+    kind: 'farm',
+    color: 0xdcfce7,
+    accent: 0x10b981,
+    enterable: true,
+    doorSide: 'west',
+  },
+  // NEW Enterable Harbor Clean Eco-Factory
+  {
+    id: 'harbor-factory',
+    x: -94,
+    z: 34,
+    halfW: 8.5,
+    halfD: 6.5,
+    height: 6.8,
+    kind: 'factory',
+    color: 0xcbd5e1,
+    accent: 0x0ea5e9,
+    enterable: true,
+    doorSide: 'north',
+  },
+  // NEW Enterable Hidden Quantum Vault Lab in North-East Ridge
+  {
+    id: 'secret-vault-lab',
+    x: 84,
+    z: -86,
+    halfW: 6.5,
+    halfD: 5.5,
+    height: 5.6,
+    kind: 'vault',
+    color: 0x1e293b,
+    accent: 0xa855f7,
+    enterable: true,
+    doorSide: 'south',
+  },
   { id: 'skyport-terminal', x: 64, z: -60, halfW: 6.2, halfD: 4.8, height: 7.2, kind: 'skyport', color: 0xcfe2eb, accent: 0x0284c7 },
   { id: 'harbor-warehouse', x: -64, z: 26, halfW: 5.2, halfD: 4.5, height: 5.8, kind: 'harbor', color: 0xd4c9b8, accent: 0x0ea5e9 },
   { id: 'energy-sub', x: 60, z: 46, halfW: 4.5, halfD: 4.5, height: 6.0, kind: 'energy', color: 0xadc2c8, accent: 0xf59e0b },
   { id: 'civic-1', x: -54, z: 34, halfW: 5, halfD: 5, height: 8.5, kind: 'house', color: 0xd8dad6, accent: 0x10b981 },
   { id: 'civic-2-west', x: -54, z: 58, halfW: 5.2, halfD: 4.2, height: 6.6, kind: 'house', color: 0xe2dfd5, accent: 0xf59e0b },
-  { id: 'civic-3', x: -16, z: 52, halfW: 5.5, halfD: 4.5, height: 10.5, kind: 'tower', color: 0xbacbd1, accent: 0x0ea5e9 },
   { id: 'civic-4', x: 18, z: 50, halfW: 5.5, halfD: 4.5, height: 12.5, kind: 'tower', color: 0xaabdc5, accent: 0x14b8a6 },
+  // Outer Region Skyline Landmarks
+  { id: 'math-valley-tower', x: 96, z: -38, halfW: 5.2, halfD: 5.2, height: 14.0, kind: 'tower', color: 0xb8d4cc, accent: 0x10b981 },
+  { id: 'heritage-south-keep', x: 86, z: 86, halfW: 5.5, halfD: 4.8, height: 8.4, kind: 'heritage', color: 0xdfd0b4, accent: 0xd97706 },
+  { id: 'clinic-west-annex', x: -94, z: -46, halfW: 5.0, halfD: 4.5, height: 7.5, kind: 'house', color: 0xe2e8f0, accent: 0xec4899 },
+  { id: 'south-village-inn', x: -72, z: 82, halfW: 5.2, halfD: 4.4, height: 6.2, kind: 'house', color: 0xede6d8, accent: 0xf59e0b },
 ];
 
 export const WALL_THICKNESS = 0.55;
@@ -435,11 +728,27 @@ export function isInWater(x: number, z: number): boolean {
 }
 
 /**
- * Returns walkable ground height (handles exterior rooftop ramps on enterable buildings!).
+ * Returns walkable ground height (handles interior 2nd-floor staircases/balconies
+ * AND exterior rooftop ramps on enterable buildings!).
  */
 export function getWalkableElevation(x: number, z: number, currentY = 0): number {
   for (const b of CITY_BUILDINGS) {
     if (!b.enterable) continue;
+    // Interior 2nd-floor staircase + upper balcony deck!
+    if (b.floor2 && currentY < b.height - 0.8) {
+      const f2 = b.floor2;
+      const lx = x - b.x;
+      const lz = z - b.z;
+      const eps = 1e-4;
+      if (lx >= f2.stairsMinX - eps && lx <= f2.stairsMaxX + eps && lz >= f2.stairsMinZ - eps && lz <= f2.stairsMaxZ + eps) {
+        const t = (f2.stairsMaxZ - lz) / Math.max(0.2, f2.stairsMaxZ - f2.stairsMinZ);
+        const h = Math.max(0, Math.min(f2.y, t * f2.y));
+        return h < 1e-4 ? 0 : h > f2.y - 1e-4 ? f2.y : h;
+      }
+      if (currentY >= f2.y - 1.2 && lx >= f2.deckMinX - eps && lx <= f2.deckMaxX + eps && lz >= f2.deckMinZ - eps && lz <= f2.deckMaxZ + eps) {
+        return f2.y;
+      }
+    }
     // Exterior rooftop ramp along East side of south-door buildings (or North for west-door)
     const isEastRamp = b.doorSide !== 'west';
     if (isEastRamp) {
@@ -577,6 +886,10 @@ export const VEHICLE_PATHS_INITIAL: readonly RoadVehiclePath[] = [
   { id: 'v4', axis: 'x', laneOffset: -22.5, dir: -1, speed: 14, color: 0x2dd4bf, kind: 'bike', pos: 38 },
   { id: 'v5', axis: 'z', laneOffset: 20.9, dir: 1, speed: 13.5, color: 0x6366f1, kind: 'bike', pos: -32 },
   { id: 'v6', axis: 'z', laneOffset: -22.5, dir: -1, speed: 9.5, color: 0xe2e8f0, kind: 'eco-car', pos: 22 },
+  // Outer regional transit loop vehicles (Math Valley, Clinic, Harbor, Farm)
+  { id: 'bus-3', axis: 'z', laneOffset: -84, dir: 1, speed: 9.0, color: 0xf59e0b, kind: 'school-bus', pos: -42 },
+  { id: 'v7', axis: 'z', laneOffset: 84, dir: -1, speed: 11.4, color: 0x10b981, kind: 'eco-car', pos: 36 },
+  { id: 'v8', axis: 'x', laneOffset: -70, dir: 1, speed: 13.0, color: 0x06b6d4, kind: 'bike', pos: -24 },
   // Driveable River Boats!
   { id: 'boat-1', axis: 'x', laneOffset: RIVER_Z_CENTER, dir: 1, speed: 7.5, color: 0x0284c7, kind: 'boat', pos: -16 },
   { id: 'boat-2', axis: 'x', laneOffset: RIVER_Z_CENTER, dir: -1, speed: 7.5, color: 0xf97316, kind: 'boat', pos: 18 },

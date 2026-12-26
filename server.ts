@@ -1,10 +1,12 @@
 import express, { Request, Response } from 'express';
 import http from 'http';
 import path from 'path';
+import fs from 'fs';
 import crypto from 'crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
   AgeBracket,
+  EducationProgressSnapshot,
   ExplorerAccount,
   hashToken,
   MapId,
@@ -27,9 +29,104 @@ import {
   extractTemporaryLootDrop,
   ScientificDiscipline,
 } from './src/core/scientificCombatEngine';
+import {
+  evaluateRigState,
+  getSeededRigById,
+} from './src/core/inWorldSimulationEngine';
+import {
+  createInitialGrandAdventureProgress,
+  getGrandAdventureById,
+  solveGrandAdventureStage,
+} from './src/core/grandAdventuresEngine';
+import {
+  completeKnowledgeNode,
+  getKnowledgeNodeById,
+  KnowledgeProgressMap,
+} from './src/core/knowledgeTreeEngine';
+
+const localEnvPath = path.resolve(process.cwd(), '.env');
+if (fs.existsSync(localEnvPath)) {
+  try {
+    (process as unknown as { loadEnvFile?: (p: string) => void }).loadEnvFile?.(localEnvPath);
+  } catch {
+    // Ignore malformed optional local .env
+  }
+}
 
 const PORT = Number(process.env.PORT || 3000);
 const isProd = process.env.NODE_ENV === 'production';
+const SIGNING_SECRET = process.env.RTIQA_SIGNING_SECRET || crypto.randomBytes(32).toString('hex');
+
+type LearningChallengeKind = 'grand_stage' | 'rig_calibration' | 'knowledge_node';
+
+interface SignedLearningChallenge {
+  challengeId: string;
+  accountId: string;
+  kind: LearningChallengeKind;
+  targetId: string;
+  stageIndex: number;
+  seed: number;
+  issuedAt: number;
+  expiresAt: number;
+  sig: string;
+}
+
+function canonicalChallengeString(c: Omit<SignedLearningChallenge, 'sig'>): string {
+  return `${c.challengeId}:${c.accountId}:${c.kind}:${c.targetId}:${c.stageIndex}:${c.seed}:${c.issuedAt}:${c.expiresAt}`;
+}
+
+function signLearningChallenge(c: Omit<SignedLearningChallenge, 'sig'>): string {
+  return crypto.createHmac('sha256', SIGNING_SECRET).update(canonicalChallengeString(c)).digest('hex');
+}
+
+function verifyLearningSignature(c: SignedLearningChallenge): boolean {
+  if (!c.sig || typeof c.sig !== 'string' || c.sig.length !== 64) return false;
+  const expected = signLearningChallenge({
+    challengeId: c.challengeId,
+    accountId: c.accountId,
+    kind: c.kind,
+    targetId: c.targetId,
+    stageIndex: c.stageIndex,
+    seed: c.seed,
+    issuedAt: c.issuedAt,
+    expiresAt: c.expiresAt,
+  });
+  try {
+    return crypto.timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(c.sig, 'hex'));
+  } catch {
+    return false;
+  }
+}
+
+function ensureEducationState(acc: ExplorerAccount): EducationProgressSnapshot {
+  if (!acc.profileState) {
+    acc.profileState = {
+      practiceXp: 0,
+      coins: 160,
+      gems: 10,
+      appearance: {},
+      homeState: {},
+      updatedAt: Date.now(),
+    };
+  }
+  if (!acc.profileState.educationState) {
+    const emptyGrand = createInitialGrandAdventureProgress();
+    acc.profileState.educationState = {
+      completedRigs: [],
+      grandAdventureProgress: {
+        completedStageKeys: [...emptyGrand.completedStageKeys],
+        completedAdventureIds: [...emptyGrand.completedAdventureIds],
+        discoveredSecrets: [...emptyGrand.discoveredSecrets],
+        unlockedHiddenLabs: [...emptyGrand.unlockedHiddenLabs],
+      },
+      knowledgeNodeIds: [],
+      rareTools: [],
+      verifiedXp: 0,
+      updatedAt: Date.now(),
+    };
+  }
+  return acc.profileState.educationState;
+}
 
 const persistence = new PersistenceManager();
 const store = persistence.store;
@@ -213,27 +310,57 @@ async function createServer() {
   const app = express();
   app.use(express.json({ limit: '64kb' }));
 
+  if (isProd) {
+    app.set('trust proxy', 1);
+  }
+
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     next();
   });
 
-  // Per-IP HTTP rate limiter (sliding 60s window)
-  const httpHits = new Map<string, { count: number; resetAt: number }>();
+  // Separate per-IP sliding-window (60s) rate-limit buckets so static/Vite
+  // module loads NEVER starve /api/* or trigger false 429s on auth routes.
+  const makeRateBucket = (maxPerMinute: number) => {
+    const map = new Map<string, { count: number; resetAt: number }>();
+    return (key: string, now: number): { allowed: boolean; retryAfterSec: number } => {
+      let rec = map.get(key);
+      if (!rec || now > rec.resetAt) {
+        rec = { count: 0, resetAt: now + 60_000 };
+        if (map.size > 5000) {
+          for (const [k, v] of map) {
+            if (now > v.resetAt) map.delete(k);
+          }
+          if (map.size > 5000) map.clear();
+        }
+        map.set(key, rec);
+      }
+      rec.count += 1;
+      if (rec.count > maxPerMinute) {
+        return { allowed: false, retryAfterSec: Math.max(1, Math.ceil((rec.resetAt - now) / 1000)) };
+      }
+      return { allowed: true, retryAfterSec: 0 };
+    };
+  };
+  const checkAuthSessionLimit = makeRateBucket(20);
+  const checkApiLimit = makeRateBucket(120);
+  const checkStaticLimit = makeRateBucket(isProd ? 600 : 1500);
+  const contributionCooldowns = new Map<string, number>();
+
   app.use((req, res, next) => {
     const ip = req.ip || req.socket.remoteAddress || 'unknown';
     const now = Date.now();
-    let rec = httpHits.get(ip);
-    if (!rec || now > rec.resetAt) {
-      rec = { count: 0, resetAt: now + 60_000 };
-      if (httpHits.size > 5000) httpHits.clear();
-      httpHits.set(ip, rec);
-    }
-    rec.count += 1;
-    const limit = req.path.startsWith('/api/') ? 240 : 600;
-    if (rec.count > limit) {
-      res.status(429).json({ error: 'rate_limited' });
+    const isApi = req.path.startsWith('/api/');
+    const isAuthCreate = req.method === 'POST' && req.path === '/api/v1/auth/session';
+    const verdict = isAuthCreate
+      ? checkAuthSessionLimit(ip, now)
+      : isApi
+        ? checkApiLimit(ip, now)
+        : checkStaticLimit(ip, now);
+    if (!verdict.allowed) {
+      res.setHeader('Retry-After', String(verdict.retryAfterSec));
+      res.status(429).json({ error: 'rate_limited', retryAfterSec: verdict.retryAfterSec });
       return;
     }
     next();
@@ -384,11 +511,21 @@ async function createServer() {
       res.status(404).json({ error: 'event_not_found' });
       return;
     }
+    const cdKey = `ev:${acc.id}:${eventId}`;
+    const lastContrib = contributionCooldowns.get(cdKey) ?? 0;
+    if (Date.now() - lastContrib < 2000) {
+      res.setHeader('Retry-After', '2');
+      res.status(429).json({ error: 'contribution_cooldown' });
+      return;
+    }
+    contributionCooldowns.set(cdKey, Date.now());
     const prevMy = target.contributors[acc.id] ?? 0;
     const wasCompleted = target.progress >= target.goal;
-    target.progress = Math.min(target.goal, target.progress + points);
-    target.contributors[acc.id] = prevMy + points;
-    acc.seasonXp += points * 8;
+    if (!wasCompleted) {
+      target.progress = Math.min(target.goal, target.progress + points);
+      target.contributors[acc.id] = prevMy + points;
+      acc.seasonXp += points * 8;
+    }
     persistence.pushWorldFeed({
       kind: 'club',
       actorName: acc.displayName,
@@ -460,10 +597,20 @@ async function createServer() {
     }
     const sol = target.solutions.find((s) => s.id === solutionId) ?? target.solutions[0];
     const pts = Math.max(1, Math.min(4, sol?.pts ?? 2));
+    const cdKey = `inc:${acc.id}:${incidentId}`;
+    const lastContrib = contributionCooldowns.get(cdKey) ?? 0;
+    if (Date.now() - lastContrib < 2000) {
+      res.setHeader('Retry-After', '2');
+      res.status(429).json({ error: 'contribution_cooldown' });
+      return;
+    }
+    contributionCooldowns.set(cdKey, Date.now());
     const wasCompleted = target.progress >= target.goal;
-    target.progress = Math.min(target.goal, target.progress + pts);
-    target.contributors[acc.id] = (target.contributors[acc.id] ?? 0) + pts;
-    acc.seasonXp += pts * 9;
+    if (!wasCompleted) {
+      target.progress = Math.min(target.goal, target.progress + pts);
+      target.contributors[acc.id] = (target.contributors[acc.id] ?? 0) + pts;
+      acc.seasonXp += pts * 9;
+    }
     persistence.pushWorldFeed({
       kind: 'club',
       actorName: acc.displayName,
@@ -665,6 +812,286 @@ async function createServer() {
     });
   });
 
+  // Issue HMAC-SHA256 signed server-authoritative learning challenges (no leaked answers)
+  app.post('/api/v1/learning/challenge', (req: Request, res: Response) => {
+    const acc = getAuthAccount(req);
+    if (!acc) {
+      res.status(401).json({ error: 'unauthorized' });
+      return;
+    }
+    const body = req.body ?? {};
+    const kind = String(body.kind ?? '') as LearningChallengeKind;
+    const targetId = String(body.targetId ?? '');
+    const stageIndex = Math.max(0, Math.min(20, Math.floor(Number(body.stageIndex ?? 0) || 0)));
+    const rawSeed = Number(body.seed);
+    const seed =
+      Number.isFinite(rawSeed) && rawSeed > 0
+        ? Math.floor(rawSeed) % 1_000_000
+        : crypto.randomInt(10_000, 999_999);
+
+    let payload: Record<string, unknown> | null = null;
+    if (kind === 'rig_calibration') {
+      const rig = getSeededRigById(targetId, seed);
+      if (!rig) {
+        res.status(404).json({ ok: false, error: 'rig_not_found' });
+        return;
+      }
+      payload = {
+        rigId: rig.id,
+        kind: rig.kind,
+        buildingId: rig.buildingId ?? null,
+        titleAr: rig.titleAr,
+        titleEn: rig.titleEn,
+        promptAr: rig.promptAr,
+        promptEn: rig.promptEn,
+        unit: rig.unit,
+        minVal: rig.minVal,
+        maxVal: rig.maxVal,
+        step: rig.step,
+        defaultVal: rig.defaultVal,
+      };
+    } else if (kind === 'grand_stage') {
+      const adv = getGrandAdventureById(targetId);
+      if (!adv) {
+        res.status(404).json({ ok: false, error: 'adventure_not_found' });
+        return;
+      }
+      const stages = adv.buildStages(seed);
+      const stage = stages[stageIndex];
+      if (!stage) {
+        res.status(404).json({ ok: false, error: 'stage_not_found' });
+        return;
+      }
+      payload = {
+        adventureId: adv.id,
+        stageIndex,
+        requiredRigId: stage.requiredRigId ?? null,
+        titleAr: stage.titleAr,
+        titleEn: stage.titleEn,
+        challengePromptAr: stage.challengePromptAr,
+        challengePromptEn: stage.challengePromptEn,
+        choices: stage.choices,
+      };
+    } else if (kind === 'knowledge_node') {
+      const node = getKnowledgeNodeById(targetId);
+      if (!node) {
+        res.status(404).json({ ok: false, error: 'knowledge_node_not_found' });
+        return;
+      }
+      payload = {
+        nodeId: node.id,
+        titleAr: node.titleAr,
+        titleEn: node.titleEn,
+        promptAr: node.challenge.promptAr,
+        promptEn: node.challenge.promptEn,
+        options: node.challenge.options,
+      };
+    } else {
+      res.status(400).json({ ok: false, error: 'invalid_challenge_kind' });
+      return;
+    }
+
+    const issuedAt = Date.now();
+    const expiresAt = issuedAt + 10 * 60 * 1000;
+    const challengeBase: Omit<SignedLearningChallenge, 'sig'> = {
+      challengeId: `lch-${crypto.randomBytes(8).toString('hex')}`,
+      accountId: acc.id,
+      kind,
+      targetId,
+      stageIndex,
+      seed,
+      issuedAt,
+      expiresAt,
+    };
+    const sig = signLearningChallenge(challengeBase);
+    res.json({
+      ok: true,
+      challenge: { ...challengeBase, sig },
+      payload,
+    });
+  });
+
+  // Verify learning solutions strictly server-side (HMAC + timing + idempotency + authoritative grading)
+  app.post('/api/v1/learning/verify', (req: Request, res: Response) => {
+    const acc = getAuthAccount(req);
+    if (!acc) {
+      res.status(401).json({ error: 'unauthorized' });
+      return;
+    }
+    const body = req.body ?? {};
+    const challenge = body.challenge as SignedLearningChallenge | undefined;
+    if (!challenge || typeof challenge !== 'object' || challenge.accountId !== acc.id) {
+      persistence.logAntiCheat(acc.id, 'forged_learning_sig', 'Missing or mismatched account challenge');
+      res.status(403).json({ ok: false, error: 'invalid_signature' });
+      return;
+    }
+    if (!verifyLearningSignature(challenge)) {
+      persistence.logAntiCheat(acc.id, 'forged_learning_sig', `Forged signature for ${String(challenge.targetId ?? '')}`);
+      persistence.scheduleSave();
+      res.status(403).json({ ok: false, error: 'invalid_signature' });
+      return;
+    }
+
+    const now = Date.now();
+    if (now > Number(challenge.expiresAt)) {
+      res.status(400).json({ ok: false, error: 'challenge_expired' });
+      return;
+    }
+    if (now - Number(challenge.issuedAt) < 500) {
+      persistence.logAntiCheat(
+        acc.id,
+        'learning_submitted_too_fast',
+        `Fast learning submit (${now - Number(challenge.issuedAt)}ms) on ${challenge.targetId}`,
+      );
+      persistence.scheduleSave();
+      res.status(400).json({ ok: false, error: 'submitted_too_fast' });
+      return;
+    }
+    if (store.processedLearningChallengeIds.includes(challenge.challengeId)) {
+      res.status(409).json({ ok: false, error: 'challenge_already_verified' });
+      return;
+    }
+
+    const edu = ensureEducationState(acc);
+    let xpGain = 0;
+    let coinsGain = 0;
+    let gemsGain = 0;
+    let rareToolId: string | undefined;
+    let feedbackAr = '';
+    let feedbackEn = '';
+
+    if (challenge.kind === 'rig_calibration') {
+      const rig = getSeededRigById(challenge.targetId, challenge.seed);
+      if (!rig) {
+        res.status(404).json({ ok: false, error: 'rig_not_found' });
+        return;
+      }
+      const evalState = evaluateRigState(rig, Number(body.answer));
+      if (!evalState.calibrated) {
+        res.json({
+          ok: false,
+          verified: false,
+          error: 'calibration_mismatch',
+          feedbackAr: evalState.readoutAr,
+          feedbackEn: evalState.readoutEn,
+        });
+        return;
+      }
+      const firstTime = !edu.completedRigs.includes(rig.id);
+      if (firstTime) edu.completedRigs.push(rig.id);
+      xpGain = firstTime ? rig.rewardXp : 15;
+      coinsGain = firstTime ? 24 : 8;
+      feedbackAr = evalState.readoutAr;
+      feedbackEn = evalState.readoutEn;
+    } else if (challenge.kind === 'grand_stage') {
+      const adv = getGrandAdventureById(challenge.targetId);
+      if (!adv) {
+        res.status(404).json({ ok: false, error: 'adventure_not_found' });
+        return;
+      }
+      const solveRes = solveGrandAdventureStage(
+        challenge.targetId,
+        challenge.stageIndex,
+        String(body.answer ?? ''),
+        challenge.seed,
+        edu.grandAdventureProgress,
+        {
+          calibratedRigIds: edu.completedRigs,
+          enforceRigCheck: Boolean(body.strictRig),
+        },
+      );
+      if (!solveRes.ok) {
+        res.json({
+          ok: false,
+          verified: false,
+          error: solveRes.missingRigId ? 'missing_rig_calibration' : 'incorrect_answer',
+          missingRigId: solveRes.missingRigId,
+          feedbackAr: solveRes.secretAr,
+          feedbackEn: solveRes.secretEn,
+        });
+        return;
+      }
+      edu.grandAdventureProgress = {
+        completedStageKeys: [...solveRes.nextProgress.completedStageKeys],
+        completedAdventureIds: [...solveRes.nextProgress.completedAdventureIds],
+        discoveredSecrets: [...solveRes.nextProgress.discoveredSecrets],
+        unlockedHiddenLabs: [...solveRes.nextProgress.unlockedHiddenLabs],
+      };
+      if (solveRes.rareToolId && !edu.rareTools.includes(solveRes.rareToolId)) {
+        edu.rareTools.push(solveRes.rareToolId);
+        rareToolId = solveRes.rareToolId;
+      }
+      xpGain = solveRes.xpEarned;
+      coinsGain = solveRes.coinsEarned;
+      gemsGain = solveRes.gemsEarned;
+      feedbackAr = solveRes.secretAr;
+      feedbackEn = solveRes.secretEn;
+    } else if (challenge.kind === 'knowledge_node') {
+      const node = getKnowledgeNodeById(challenge.targetId);
+      if (!node) {
+        res.status(404).json({ ok: false, error: 'knowledge_node_not_found' });
+        return;
+      }
+      const chosenId = String(body.answer ?? '');
+      if (chosenId !== node.challenge.correctId) {
+        res.json({
+          ok: false,
+          verified: false,
+          error: 'incorrect_answer',
+          feedbackAr: node.challenge.hintAr,
+          feedbackEn: node.challenge.hintEn,
+        });
+        return;
+      }
+      const progressMap: KnowledgeProgressMap = {};
+      for (const nid of edu.knowledgeNodeIds) {
+        progressMap[nid] = { completedAt: 1, bestAccuracy: 1, experimentsDone: 1, appliedInCombat: 0 };
+      }
+      const resNode = completeKnowledgeNode(progressMap, node.id, 1, true);
+      if (!resNode.ok) {
+        res.json({
+          ok: false,
+          verified: false,
+          error: resNode.reason ?? 'locked',
+          feedbackAr: 'أكمل العقد السابقة في شجرة المعرفة أولًا.',
+          feedbackEn: 'Complete prerequisite Knowledge Tree nodes first.',
+        });
+        return;
+      }
+      if (!edu.knowledgeNodeIds.includes(node.id)) edu.knowledgeNodeIds.push(node.id);
+      xpGain = resNode.xpGain;
+      coinsGain = resNode.coinsGain;
+      feedbackAr = node.combatUnlockAr;
+      feedbackEn = node.combatUnlockEn;
+    }
+
+    store.processedLearningChallengeIds.push(challenge.challengeId);
+    if (store.processedLearningChallengeIds.length > 1000) {
+      store.processedLearningChallengeIds = store.processedLearningChallengeIds.slice(-1000);
+    }
+
+    edu.verifiedXp += xpGain;
+    edu.updatedAt = now;
+    acc.seasonXp += xpGain;
+    if (acc.profileState) {
+      acc.profileState.practiceXp = Math.max(0, acc.profileState.practiceXp + xpGain);
+      acc.profileState.coins = Math.max(0, acc.profileState.coins + coinsGain);
+      acc.profileState.gems = Math.max(0, acc.profileState.gems + gemsGain);
+      acc.profileState.updatedAt = now;
+    }
+    persistence.scheduleSave();
+
+    res.json({
+      ok: true,
+      verified: true,
+      rewards: { xp: xpGain, coins: coinsGain, gems: gemsGain, rareToolId },
+      feedbackAr,
+      feedbackEn,
+      educationState: edu,
+      account: publicAccountView(acc),
+    });
+  });
+
   app.post('/api/v1/profile/sync', (req: Request, res: Response) => {
     const acc = getAuthAccount(req);
     if (!acc) {
@@ -673,24 +1100,12 @@ async function createServer() {
     }
     const body = req.body ?? {};
     const prev = acc.profileState;
-    const rawPracticeXp = Number(body.practiceXp);
-    const rawCoins = Number(body.coins);
-    const rawGems = Number(body.gems);
 
-    const prevXp = prev?.practiceXp ?? 0;
-    const prevCoins = prev?.coins ?? 160;
-    const prevGems = prev?.gems ?? 10;
-
-    // Anti-cheat bound: prevent arbitrary client resource fabrication across syncs
-    const boundedXp = Number.isFinite(rawPracticeXp)
-      ? Math.max(0, Math.min(prevXp + 350, Math.floor(rawPracticeXp)))
-      : prevXp;
-    const boundedCoins = Number.isFinite(rawCoins)
-      ? Math.max(0, Math.min(prevCoins + 350, Math.floor(rawCoins)))
-      : prevCoins;
-    const boundedGems = Number.isFinite(rawGems)
-      ? Math.max(0, Math.min(prevGems + 50, Math.floor(rawGems)))
-      : prevGems;
+    // Anti-cheat lock: client sync NEVER mutates server-authoritative XP, coins, gems, or verified education!
+    // Resources only advance via server-graded matches, duels, daily claims, or /api/v1/learning/verify.
+    const serverXp = prev?.practiceXp ?? 0;
+    const serverCoins = prev?.coins ?? 160;
+    const serverGems = prev?.gems ?? 10;
 
     const appearance =
       body.appearance && typeof body.appearance === 'object' && !Array.isArray(body.appearance)
@@ -702,11 +1117,12 @@ async function createServer() {
         : prev?.homeState ?? {};
 
     acc.profileState = {
-      practiceXp: boundedXp,
-      coins: boundedCoins,
-      gems: boundedGems,
+      practiceXp: serverXp,
+      coins: serverCoins,
+      gems: serverGems,
       appearance,
       homeState,
+      educationState: prev?.educationState,
       updatedAt: Date.now(),
     };
 
@@ -778,6 +1194,34 @@ async function createServer() {
       persistence.scheduleSave();
     }
     res.json({ ok: true, tournament: { ...tourn, participantCount: tourn.participants.length }, account: publicAccountView(acc) });
+  });
+
+  app.get('/api/v1/tournaments/:id/standings', (req: Request, res: Response) => {
+    const tourn = store.tournaments.find((t) => t.id === String(req.params.id));
+    if (!tourn) {
+      res.status(404).json({ error: 'tournament_not_found' });
+      return;
+    }
+    const standings = tourn.participants
+      .map((pid) => store.accounts[pid])
+      .filter((a): a is ExplorerAccount => Boolean(a))
+      .sort((a, b) => b.rating - a.rating || b.seasonXp - a.seasonXp)
+      .map((a, idx) => ({
+        rank: idx + 1,
+        id: a.id,
+        displayName: a.displayName,
+        countryCode: a.countryCode,
+        ageBracket: a.ageBracket,
+        rating: a.rating,
+        seasonXp: a.seasonXp,
+        wins: a.wins,
+      }));
+    res.json({
+      tournamentId: tourn.id,
+      titleAr: tourn.titleAr,
+      titleEn: tourn.titleEn,
+      standings,
+    });
   });
 
   app.get('/api/v1/events/daily', (_req: Request, res: Response) => {
@@ -876,7 +1320,7 @@ async function createServer() {
       res.status(404).json({ error: 'club_not_found' });
       return;
     }
-    if (acc.clubId && store.clubs[acc.clubId]) {
+    if (acc.clubId && Object.hasOwn(store.clubs, acc.clubId)) {
       store.clubs[acc.clubId].members = store.clubs[acc.clubId].members.filter((m) => m !== acc.id);
     }
     if (!club.members.includes(acc.id)) club.members.push(acc.id);
@@ -1193,6 +1637,9 @@ async function createServer() {
           msg.discipline ? String(msg.discipline) : undefined,
         );
         ws.send(JSON.stringify({ type: 'ability:result', ...res }));
+      } else if (type === 'ability:dodge') {
+        const res = room.handleDodge(playerId);
+        ws.send(JSON.stringify({ type: 'dodge:result', ...res }));
       } else if (type === 'duel:request') {
         const duel = room.createServerDuel(playerId, msg.defenderId ? String(msg.defenderId) : undefined);
         if (!duel) ws.send(JSON.stringify({ type: 'error', error: 'no_rival_in_duel_range' }));

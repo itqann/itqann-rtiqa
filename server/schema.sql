@@ -110,3 +110,24 @@ CREATE TABLE IF NOT EXISTS safety_reports (
   category VARCHAR(32) NOT NULL DEFAULT 'general',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+CREATE TABLE IF NOT EXISTS explorer_education_progress (
+  account_id VARCHAR(16) PRIMARY KEY REFERENCES explorer_accounts(id) ON DELETE CASCADE,
+  completed_rigs JSONB NOT NULL DEFAULT '[]'::jsonb,
+  completed_grand_adventures JSONB NOT NULL DEFAULT '[]'::jsonb,
+  unlocked_hidden_labs JSONB NOT NULL DEFAULT '[]'::jsonb,
+  rare_tools JSONB NOT NULL DEFAULT '[]'::jsonb,
+  verified_xp INT NOT NULL DEFAULT 0 CHECK (verified_xp >= 0),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS learning_verification_logs (
+  challenge_id VARCHAR(64) PRIMARY KEY,
+  account_id VARCHAR(16) NOT NULL REFERENCES explorer_accounts(id) ON DELETE CASCADE,
+  kind VARCHAR(24) NOT NULL CHECK (kind IN ('grand_stage', 'rig_calibration', 'knowledge_node')),
+  target_id VARCHAR(64) NOT NULL,
+  verified BOOLEAN NOT NULL DEFAULT FALSE,
+  xp_awarded INT NOT NULL DEFAULT 0 CHECK (xp_awarded >= 0),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+

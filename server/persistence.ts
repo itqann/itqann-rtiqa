@@ -10,12 +10,27 @@ export type AgeBracket = 'child' | 'teen' | 'adult';
 export type MatchMode = 'solo' | 'duo' | 'squad' | 'explore';
 export type MapId = 'metropolis' | 'island';
 
+export interface EducationProgressSnapshot {
+  completedRigs: string[];
+  grandAdventureProgress: {
+    completedStageKeys: string[];
+    completedAdventureIds: string[];
+    discoveredSecrets: string[];
+    unlockedHiddenLabs: string[];
+  };
+  knowledgeNodeIds: string[];
+  rareTools: string[];
+  verifiedXp: number;
+  updatedAt: number;
+}
+
 export interface SyncedProfileSnapshot {
   practiceXp: number;
   coins: number;
   gems: number;
   appearance: Record<string, unknown>;
   homeState: Record<string, unknown>;
+  educationState?: EducationProgressSnapshot;
   updatedAt: number;
 }
 
@@ -133,6 +148,7 @@ export interface PersistedStore {
   tournaments: TournamentRecord[];
   matchRecords: MatchHistoryRecord[];
   processedSyncKeys: string[];
+  processedLearningChallengeIds: string[];
   antiCheatEvents: { type: string; accountId: string; detail: string; at: number }[];
   worldFeed: WorldFeedEntry[];
   globalEvents: GlobalEventRecord[];
@@ -222,6 +238,7 @@ export function createInitialStore(): PersistedStore {
     ],
     matchRecords: [],
     processedSyncKeys: [],
+    processedLearningChallengeIds: [],
     antiCheatEvents: [],
     worldFeed: [],
     globalEvents: [
@@ -348,6 +365,9 @@ export class PersistenceManager {
         matchRecords: Array.isArray(parsed.matchRecords) ? parsed.matchRecords : [],
         antiCheatEvents: Array.isArray(parsed.antiCheatEvents) ? parsed.antiCheatEvents : [],
         processedSyncKeys: Array.isArray(parsed.processedSyncKeys) ? parsed.processedSyncKeys : [],
+        processedLearningChallengeIds: Array.isArray(parsed.processedLearningChallengeIds)
+          ? parsed.processedLearningChallengeIds
+          : [],
         worldFeed: Array.isArray(parsed.worldFeed) ? parsed.worldFeed : [],
         globalEvents:
           Array.isArray(parsed.globalEvents) && parsed.globalEvents.length > 0

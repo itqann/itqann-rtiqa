@@ -89,6 +89,21 @@ export function GlobalHubModal({
   const [leaderboard, setLeaderboard] = useState<{ seasonNameAr: string; seasonNameEn: string; entries: LeaderboardEntry[] } | null>(null);
   const [matchHistory, setMatchHistory] = useState<MatchRecordEntry[]>([]);
   const [tournaments, setTournaments] = useState<TournamentInfo[]>([]);
+  const [selectedStandings, setSelectedStandings] = useState<{
+    tournamentId: string;
+    titleAr: string;
+    titleEn: string;
+    standings: {
+      rank: number;
+      id: string;
+      displayName: string;
+      countryCode: string;
+      ageBracket: 'child' | 'teen' | 'adult';
+      rating: number;
+      seasonXp: number;
+      wins: number;
+    }[];
+  } | null>(null);
   const [dailyEvents, setDailyEvents] = useState<DailyEventInfo[]>([]);
   const [friends, setFriends] = useState<FriendInfo[]>([]);
   const [clubs, setClubs] = useState<ClubInfo[]>([]);
@@ -610,23 +625,62 @@ export function GlobalHubModal({
                         {L(`المشاركون: ${t.participantCount}/${t.maxParticipants}`, `Registered: ${t.participantCount}/${t.maxParticipants}`)} · {t.startsAt.slice(0, 10)}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      disabled={registered || !onlineAccount}
-                      onClick={async () => {
-                        const ok = await onlineClient.registerTournament(t.id);
-                        if (ok) {
-                          showToast(L('تم تسجيلك في البطولة بنجاح!', 'Registered for tournament!'));
-                          await onRefreshAccount();
-                          setTournaments(await onlineClient.fetchTournaments());
-                        }
-                      }}
-                      className={`cursor-pointer rounded-lg px-4 py-2 text-xs font-extrabold ${
-                        registered ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40' : 'bg-amber-400 text-slate-950 hover:bg-amber-300'
-                      }`}
-                    >
-                      {registered ? L('مسجل ✓', 'Registered ✓') : L('سجّل الآن', 'Register')}
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (selectedStandings?.tournamentId === t.id) {
+                            setSelectedStandings(null);
+                            return;
+                          }
+                          const data = await onlineClient.fetchTournamentStandings(t.id);
+                          if (data) setSelectedStandings(data);
+                        }}
+                        className="cursor-pointer rounded-lg border border-sky-400/50 bg-sky-500/15 px-3 py-2 text-xs font-bold text-sky-200 hover:bg-sky-500/30"
+                      >
+                        {selectedStandings?.tournamentId === t.id ? L('إخفاء الترتيب', 'Hide') : L('الترتيب', 'Standings')}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={registered || !onlineAccount}
+                        onClick={async () => {
+                          const ok = await onlineClient.registerTournament(t.id);
+                          if (ok) {
+                            showToast(L('تم تسجيلك في البطولة بنجاح!', 'Registered for tournament!'));
+                            await onRefreshAccount();
+                            setTournaments(await onlineClient.fetchTournaments());
+                          }
+                        }}
+                        className={`cursor-pointer rounded-lg px-4 py-2 text-xs font-extrabold ${
+                          registered ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40' : 'bg-amber-400 text-slate-950 hover:bg-amber-300'
+                        }`}
+                      >
+                        {registered ? L('مسجل ✓', 'Registered ✓') : L('سجّل الآن', 'Register')}
+                      </button>
+                    </div>
+                    {selectedStandings?.tournamentId === t.id && (
+                      <div className="mt-2 w-full rounded-lg border border-slate-700/70 bg-slate-950/75 p-2.5 text-[11px]">
+                        <div className="mb-1.5 font-bold text-sky-200">
+                          {L('ترتيب المتنافسين (حسب الفئة العمرية والتصنيف)', 'Tournament Standings (Age & Rating)')}
+                        </div>
+                        {selectedStandings.standings.length === 0 ? (
+                          <div className="text-slate-400">
+                            {L('لا يوجد متسابقون مسجلون بعد — كن الأول!', 'No participants yet — be the first to register!')}
+                          </div>
+                        ) : (
+                          <div className="space-y-1">
+                            {selectedStandings.standings.slice(0, 10).map((row) => (
+                              <div key={row.id} className="flex items-center justify-between gap-2 rounded bg-slate-900/70 px-2 py-1 font-mono-num">
+                                <span className="text-slate-200">
+                                  #{row.rank} {row.displayName} <span className="text-[10px] text-slate-400">({row.countryCode} · {row.ageBracket})</span>
+                                </span>
+                                <span className="text-amber-300">{row.rating} ELO · {row.wins}W</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}

@@ -126,6 +126,10 @@ class RtiqaAudioEngine {
     this.playTone(620, 740, 0.05, 'sine', 0.11);
   }
 
+  public playUi(): void {
+    this.playClick();
+  }
+
   public playAirDrop(): void {
     this.playTone(392, 523, 0.22, 'triangle', 0.2);
     setTimeout(() => this.playTone(523, 659, 0.26, 'triangle', 0.2), 180);
@@ -159,6 +163,86 @@ class RtiqaAudioEngine {
   public playTrainChime(): void {
     this.playTone(587, 587, 0.14, 'sine', 0.12);
     setTimeout(() => this.playTone(440, 440, 0.18, 'sine', 0.1), 150);
+  }
+
+  public playDodge(): void {
+    const jitter = 0.94 + Math.random() * 0.12;
+    this.playTone(340 * jitter, 760 * jitter, 0.14, 'triangle', 0.2);
+    setTimeout(() => this.playTone(620 * jitter, 280 * jitter, 0.1, 'sine', 0.12), 45);
+  }
+
+  public playLand(): void {
+    const jitter = 0.9 + Math.random() * 0.2;
+    this.playTone(155 * jitter, 62, 0.09, 'triangle', 0.14);
+  }
+
+  public playHorn(): void {
+    this.playTone(330, 332, 0.16, 'triangle', 0.18);
+    this.playTone(415, 418, 0.16, 'triangle', 0.14);
+    setTimeout(() => {
+      this.playTone(330, 330, 0.19, 'triangle', 0.17);
+      this.playTone(415, 415, 0.19, 'triangle', 0.13);
+    }, 150);
+  }
+
+  public playRigLock(): void {
+    const chord = [523, 659, 784, 1046];
+    chord.forEach((f, idx) => {
+      setTimeout(() => this.playTone(f, f * 1.015, 0.2, 'triangle', 0.18), idx * 45);
+    });
+  }
+
+  public playSecretFound(): void {
+    const notes = [659, 880, 1175, 1568];
+    notes.forEach((f, idx) => {
+      setTimeout(() => this.playTone(f, f * 1.02, 0.28, 'sine', 0.2), idx * 65);
+    });
+  }
+
+  public playDisciplineCast(discipline: string): void {
+    switch (discipline) {
+      case 'optics':
+        this.playTone(980, 1480, 0.14, 'sine', 0.2);
+        this.playTone(1320, 880, 0.18, 'triangle', 0.12);
+        break;
+      case 'electricity':
+        this.playTone(260, 820, 0.1, 'sawtooth', 0.11);
+        setTimeout(() => this.playTone(960, 340, 0.12, 'square', 0.08), 45);
+        break;
+      case 'chemistry':
+        this.playTone(380, 620, 0.2, 'triangle', 0.18);
+        setTimeout(() => this.playTone(540, 760, 0.16, 'sine', 0.14), 70);
+        break;
+      case 'biology':
+        this.playTone(392, 587, 0.22, 'sine', 0.18);
+        this.playTone(587, 784, 0.26, 'sine', 0.12);
+        break;
+      case 'coding':
+        this.playTone(720, 720, 0.06, 'square', 0.08);
+        setTimeout(() => this.playTone(960, 960, 0.06, 'square', 0.08), 55);
+        setTimeout(() => this.playTone(1240, 1080, 0.09, 'triangle', 0.12), 110);
+        break;
+      case 'math_geo':
+        this.playTone(523, 659, 0.11, 'triangle', 0.18);
+        setTimeout(() => this.playTone(659, 784, 0.14, 'triangle', 0.16), 60);
+        break;
+      case 'heritage':
+        this.playTone(330, 440, 0.24, 'triangle', 0.18);
+        this.playTone(494, 587, 0.28, 'sine', 0.12);
+        break;
+      default:
+        this.playBeam();
+        break;
+    }
+  }
+
+  public playEngineHum(speedRatio: number, isBoat = false): void {
+    const clamped = Math.max(0.1, Math.min(1, speedRatio));
+    if (isBoat) {
+      this.playTone(88 + clamped * 52, 82 + clamped * 44, 0.16, 'sine', 0.05);
+    } else {
+      this.playTone(74 + clamped * 96, 70 + clamped * 90, 0.12, 'triangle', 0.045);
+    }
   }
 }
 
