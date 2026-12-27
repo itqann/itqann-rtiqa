@@ -47,6 +47,21 @@ export function CityIncidentsPanel({
 
   useEffect(() => {
     void load();
+    const onIncidentUpdate = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ id: string; progress: number; goal: number; completed: boolean }>).detail;
+      if (!detail?.id) return;
+      setIncidents((prev) => {
+        const next = prev.map((inc) =>
+          inc.id === detail.id
+            ? { ...inc, progress: detail.progress, goal: detail.goal, completed: detail.completed }
+            : inc,
+        );
+        onSyncResolvedIds(next.filter((i) => i.completed).map((i) => i.id));
+        return next;
+      });
+    };
+    window.addEventListener('rtiqa:world-incident', onIncidentUpdate);
+    return () => window.removeEventListener('rtiqa:world-incident', onIncidentUpdate);
   }, []);
 
   const handleSolve = async (inc: CityIncidentItem, solId: string, pts: number) => {

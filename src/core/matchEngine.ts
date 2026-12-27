@@ -436,6 +436,11 @@ export class MatchEngine {
   private exploreRespawnTimers = new Map<string, number>();
   private onMatchEndCallback?: (summary: MatchSummary) => void;
   private onLootPickedCallback?: (itemId: string) => void;
+  private onServerLootPickupCallback?: (lootId: string) => void;
+
+  public setOnServerLootPickup(cb: (lootId: string) => void): void {
+    this.onServerLootPickupCallback = cb;
+  }
 
   constructor(
     initialAppearance: ExplorerAppearance,
@@ -481,6 +486,17 @@ export class MatchEngine {
     if (mode !== 'auto') {
       this.weather = mode;
     }
+  }
+
+  public syncServerWeather(weather: WeatherKind): void {
+    this.weather = weather;
+  }
+
+  public applyNpcSharedBuff(shield: number, focus: number): void {
+    const p = this.getPlayer();
+    if (!p || p.status !== 'alive') return;
+    p.shield = Math.max(p.shield, Math.min(p.maxShield, shield));
+    p.focus = Math.max(p.focus, Math.min(p.maxFocus, focus));
   }
 
   public setMapId(mapId: MapId): void {
@@ -2205,6 +2221,7 @@ export class MatchEngine {
 
     if (crate.kind === 'consumable' && crate.consumableId) {
       crate.opened = true;
+      if (crate.id.startsWith('srv-loot-')) this.onServerLootPickupCallback?.(crate.id);
       if (crate.consumableId === 'shield-cell') {
         p.shieldCells += 1;
         this.pushEvent('info', 'التقطت خلية درع معرفي (+1)!', 'Picked up Knowledge Shield Cell (+1)!', 3.2);
@@ -2230,6 +2247,7 @@ export class MatchEngine {
     }
 
     crate.opened = true;
+    if (crate.id.startsWith('srv-loot-')) this.onServerLootPickupCallback?.(crate.id);
     const coinGain = crate.kind === 'treasure' ? 65 : crate.kind === 'drop' ? 35 : 22;
     this.coinsInMatch += coinGain;
     p.knowledgePoints += crate.kind === 'treasure' ? 110 : 35;
@@ -2249,6 +2267,40 @@ export class MatchEngine {
       4,
     );
     return true;
+  }
+
+  public syncServerLoot(
+    items: Array<{ id: string; x: number; z: number; itemId: string; rarity: string; kp: number; openedBy: string | null }>,
+  ): void {
+    const serverIds = new Set(items.map((i) => i.id));
+    this.loot = this.loot.filter((l) => !l.id.startsWith('srv-loot-') || serverIds.has(l.id));
+    const existingById = new Map(this.loot.map((l) => [l.id, l]));
+    for (let i = 0; i < items.length; i++) {
+      const s = items[i];
+      const existing = existingById.get(s.id);
+      if (existing) {
+        existing.opened = Boolean(s.openedBy);
+        continue;
+      }
+      const isConsumable = s.itemId === 'shield-cell';
+      this.loot.push({
+        id: s.id,
+        x: s.x,
+        y: 0,
+        z: s.z,
+        itemId: isConsumable ? 'book' : s.itemId,
+        level: s.rarity === 'legendary' ? 3 : s.rarity === 'epic' ? 2 : 1,
+        kind: isConsumable ? 'consumable' : s.rarity === 'legendary' ? 'drop' : 'crate',
+        consumableId: isConsumable ? 'shield-cell' : undefined,
+        opened: Boolean(s.openedBy),
+        bobPhase: i * 0.45,
+      });
+    }
+  }
+
+  public markServerLootOpened(lootId: string): void {
+    const crate = this.loot.find((l) => l.id === lootId);
+    if (crate) crate.opened = true;
   }
 
   public resolvePlayerDuel(rivalId: string, playerWon: boolean): void {

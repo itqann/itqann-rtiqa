@@ -1,0 +1,47 @@
+# Local/self-hosted isolated stack for Rtiqa World + PostgreSQL 16 (zero cloud costs).
+# Configure real secrets via environment variables or an untracked .env file before deployment.
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-rtiqa_local}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_local_only}
+      POSTGRES_DB: ${POSTGRES_DB:-rtiqa_world}
+    volumes:
+      - rtiqa_pgdata:/var/lib/postgresql/data
+      - ./server/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-rtiqa_local} -d $${POSTGRES_DB:-rtiqa_world}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  rtiqa-server:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-rtiqa_local}:${POSTGRES_PASSWORD:-change_me_local_only}@postgres:5432/${POSTGRES_DB:-rtiqa_world}
+      RTIQA_SIGNING_SECRET: ${RTIQA_SIGNING_SECRET:-}
+      RTIQA_MODERATION_SECRET: ${RTIQA_MODERATION_SECRET:-}
+      RTIQA_PG_POOL_MAX: ${RTIQA_PG_POOL_MAX:-10}
+      RTIQA_MAX_WS_PER_IP: ${RTIQA_MAX_WS_PER_IP:-24}
+      RTIQA_TRUST_PROXY: ${RTIQA_TRUST_PROXY:-0}
+    volumes:
+      - rtiqa_appdata:/app/.data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/v1/ready || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  rtiqa_pgdata:
+  rtiqa_appdata:

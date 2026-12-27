@@ -426,6 +426,26 @@ export async function instantiateStaticGltfProp(
   return wrapper;
 }
 
+export function evictGltfCacheOverBudget(): string[] {
+  const evicted = worldAssetBudget.evictOverBudget();
+  for (const id of evicted) {
+    const key = id as GltfAssetKey;
+    const grp = templateCache.get(key);
+    if (grp) {
+      grp.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = obj as THREE.Mesh;
+          m.geometry?.dispose();
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          for (const mat of mats) mat?.dispose();
+        }
+      });
+      templateCache.delete(key);
+    }
+  }
+  return evicted;
+}
+
 export function disposeGltfCaches(): void {
   templateCache.clear();
   inflightLoads.clear();

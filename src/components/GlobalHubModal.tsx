@@ -112,6 +112,17 @@ export function GlobalHubModal({
   const [clubTag, setClubTag] = useState('RTQ');
   const [nameInput, setNameInput] = useState(onlineAccount?.displayName ?? '');
   const [ageBracket, setAgeBracket] = useState<'child' | 'teen' | 'adult'>(onlineAccount?.ageBracket ?? 'child');
+  const [handleInput, setHandleInput] = useState(onlineAccount?.handle ?? '');
+  const [passwordInput, setPasswordInput] = useState('');
+  const [issuedRecoveryCode, setIssuedRecoveryCode] = useState('');
+  const [recoveryCodeInput, setRecoveryCodeInput] = useState('');
+  const [showRecoverForm, setShowRecoverForm] = useState(false);
+  const [appealReason, setAppealReason] = useState('');
+  const [myAppeals, setMyAppeals] = useState<Array<{ id: string; reason: string; status: string; createdAt: number }>>([]);
+  const [reportCategory, setReportCategory] = useState<'harassment' | 'inappropriate_name' | 'cheating' | 'privacy' | 'unsafe_behavior' | 'other'>('unsafe_behavior');
+  const [reportReason, setReportReason] = useState('');
+  const [reportTargetId, setReportTargetId] = useState('');
+  const [myReports, setMyReports] = useState<Array<{ id: string; category: string; status: string; createdAt: number }>>([]);
   const [statusMsg, setStatusMsg] = useState('');
 
   const showToast = (msg: string) => {
@@ -149,13 +160,22 @@ export function GlobalHubModal({
         const res = await onlineClient.fetchTournaments();
         if (active) setTournaments(res);
       } else if (tab === 'events') {
-        const res = await onlineClient.fetchDailyEvents();
+        const res = await onlineClient.fetchDailyStatus();
         if (active) setDailyEvents(res);
       } else if (tab === 'social') {
         const [fRes, cRes] = await Promise.all([onlineClient.fetchFriends(), onlineClient.fetchClubs()]);
         if (active) {
           setFriends(fRes);
           setClubs(cRes);
+        }
+      } else if (tab === 'safety') {
+        const [reps, apps] = await Promise.all([
+          onlineClient.fetchMyReports(),
+          onlineClient.fetchMyAppeals(),
+        ]);
+        if (active) {
+          setMyReports(reps);
+          setMyAppeals(apps);
         }
       }
     };
@@ -180,6 +200,9 @@ export function GlobalHubModal({
   return (
     <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#060f14]/86 p-2 sm:p-4">
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={L('مركز رتقاء العالمي للتنافس والمجتمع', 'Rtiqa Global Competitive Hub')}
         dir={arabic ? 'rtl' : 'ltr'}
         className="flex max-h-[92vh] w-full max-w-[780px] flex-col rounded-xl border border-teal-400/35 bg-[#0d1d25] shadow-2xl"
       >
@@ -216,6 +239,7 @@ export function GlobalHubModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label={L('إغلاق مركز رتقاء العالمي', 'Close Rtiqa Global Hub')}
             className="cursor-pointer rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-100 hover:bg-slate-700"
           >
             {L('إغلاق', 'Close')}
@@ -223,11 +247,13 @@ export function GlobalHubModal({
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex flex-wrap gap-1 border-b border-slate-700/60 bg-[#09151b] px-3 py-2">
+        <div role="tablist" aria-label={L('أقسام مركز رتقاء', 'Global Hub Sections')} className="flex flex-wrap gap-1 border-b border-slate-700/60 bg-[#09151b] px-3 py-2">
           {tabs.map((t) => (
             <button
               key={t.id}
               type="button"
+              role="tab"
+              aria-selected={tab === t.id}
               onClick={() => setTab(t.id)}
               className={`cursor-pointer rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition ${
                 tab === t.id ? 'bg-teal-500 text-slate-950' : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'
@@ -430,7 +456,7 @@ export function GlobalHubModal({
                         type="text"
                         value={roomCodeInput}
                         onChange={(e) => setRoomCodeInput(e.target.value.toUpperCase())}
-                        placeholder="RTQ-XXXX"
+                        placeholder="RTQ-XXXXXX"
                         className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-mono-num text-slate-100 uppercase"
                       />
                       <button
@@ -813,7 +839,8 @@ export function GlobalHubModal({
           {tab === 'events' && (
             <div className="space-y-2.5">
               {dailyEvents.map((ev) => {
-                const done = Boolean(onlineAccount?.completedDailyIds.includes(ev.id));
+                const done = Boolean(ev.claimed || onlineAccount?.completedDailyIds.includes(ev.id));
+                const qualified = Boolean(ev.qualified);
                 return (
                   <div key={ev.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-700/70 bg-slate-900/60 p-3.5">
                     <div>
@@ -823,9 +850,32 @@ export function GlobalHubModal({
                         +{ev.rewardXp} Season XP · +{ev.rewardRating} Rating
                       </div>
                     </div>
-                    <span className={`rounded-lg px-3 py-1.5 text-xs font-bold ${done ? 'bg-emerald-500/25 text-emerald-300' : 'bg-slate-800 text-slate-300'}`}>
-                      {done ? L('مكتمل ✓', 'Completed ✓') : L('قيد التنفيذ', 'In Progress')}
-                    </span>
+                    {done ? (
+                      <span className="rounded-lg bg-emerald-500/25 px-3 py-1.5 text-xs font-bold text-emerald-300">
+                        {L('مكتمل ومستلم ✓', 'Claimed ✓')}
+                      </span>
+                    ) : qualified ? (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await onlineClient.claimDailyEvent(ev.id);
+                          if (res.ok) {
+                            setDailyEvents(await onlineClient.fetchDailyStatus());
+                            await onRefreshAccount();
+                            showToast(L(`تم استلام المكافأة (+${res.rewardXp} XP)`, `Reward claimed (+${res.rewardXp} XP)`));
+                          } else {
+                            showToast(L('تعذر استلام المكافأة الآن', 'Could not claim reward yet'));
+                          }
+                        }}
+                        className="cursor-pointer rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-amber-300"
+                      >
+                        {L('استلام المكافأة', 'Claim Reward')}
+                      </button>
+                    ) : (
+                      <span className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-bold text-slate-300">
+                        {L('قيد التحقق باللعب', 'Play to Verify')}
+                      </span>
+                    )}
                   </div>
                 );
               })}
@@ -848,8 +898,11 @@ export function GlobalHubModal({
                   />
                   <select
                     value={ageBracket}
+                    disabled={Boolean(onlineAccount?.id)}
+                    aria-label={L('الفئة العمرية', 'Age bracket')}
+                    title={onlineAccount?.id ? L('الفئة العمرية مقفلة لحماية الأطفال', 'Age bracket is locked for child safety') : undefined}
                     onChange={(e) => setAgeBracket(e.target.value as 'child' | 'teen' | 'adult')}
-                    className="rounded border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                    className="rounded border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 disabled:opacity-60"
                   >
                     <option value="child">{L('طفل (حماية قصوى)', 'Child (Strict Safe Mode)')}</option>
                     <option value="teen">{L('شاب (وضع آمن)', 'Teen (Safe Mode)')}</option>
@@ -873,17 +926,253 @@ export function GlobalHubModal({
                       'Safe by default: no open text/voice chat, no email or GPS collected, server-validated competitive scoring.',
                     )}
                   </span>
+                </div>
+              </div>
+
+              {/* Permanent Account (No Email/PII Required) */}
+              <div className="rounded-xl border border-teal-500/30 bg-slate-900/60 p-4 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-sm font-bold text-teal-200">
+                    {onlineAccount?.isPermanent
+                      ? L(`حساب دائم محفوظ (@${onlineAccount.handle})`, `Permanent Account (@${onlineAccount.handle})`)
+                      : L('حفظ الحساب الدائم (بدون بريد إلكتروني)', 'Save Permanent Account (No Email Required)')}
+                  </div>
+                  {onlineAccount?.id && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await onlineClient.logout();
+                        await onRefreshAccount();
+                        showToast(L('تم تسجيل الخروج بأمان', 'Signed out safely'));
+                      }}
+                      className="cursor-pointer rounded border border-slate-600 px-2.5 py-1 text-[10px] font-bold text-slate-200 hover:bg-slate-800"
+                    >
+                      {L('تسجيل خروج', 'Sign Out')}
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <input
+                    type="text"
+                    value={handleInput}
+                    maxLength={24}
+                    onChange={(e) => setHandleInput(e.target.value)}
+                    placeholder={L('اسم مستخدم إنجليزي (3-24 حرفًا)', 'Username handle (3-24 chars)')}
+                    className="rounded border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                  />
+                  <input
+                    type="password"
+                    value={passwordInput}
+                    maxLength={128}
+                    onChange={(e) => setPasswordInput(e.target.value)}
+                    placeholder={L('كلمة مرور (8 أحرف على الأقل)', 'Password (min 8 chars)')}
+                    className="rounded border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
                     onClick={async () => {
-                      await onlineClient.submitSafetyReport();
-                      showToast(L('تم تسجيل البلاغ للمراجعة', 'Safety report logged'));
+                      const res = await onlineClient.registerPermanentAccount({
+                        handle: handleInput,
+                        password: passwordInput,
+                        displayName: nameInput,
+                        ageBracket,
+                      });
+                      if (res.ok) {
+                        setPasswordInput('');
+                        if (res.recoveryCode) setIssuedRecoveryCode(res.recoveryCode);
+                        await onRefreshAccount();
+                        showToast(L('تم حفظ الحساب الدائم! احتفظ برمز الاستعادة', 'Saved! Save your recovery code'));
+                      } else {
+                        showToast(L('تأكد من اسم المستخدم وكلمة مرور قوية (8+ أحرف)', `Error: ${res.error || 'failed'}`));
+                      }
                     }}
-                    className="cursor-pointer rounded border border-rose-400/40 bg-rose-500/15 px-3 py-1 text-[11px] font-bold text-rose-200 hover:bg-rose-500/25"
+                    className="cursor-pointer rounded bg-teal-500 px-3 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-teal-400"
                   >
-                    {L('إبلاغ عن سلوك', 'Report Issue')}
+                    {L('حفظ / ترقية الحساب', 'Save / Upgrade')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await onlineClient.loginPermanentAccount(handleInput, passwordInput);
+                      if (res.ok) {
+                        setPasswordInput('');
+                        await onRefreshAccount();
+                        showToast(L('تم تسجيل الدخول واستعادة تقدمك!', 'Signed in & progress restored!'));
+                      } else {
+                        showToast(L('بيانات الدخول غير صحيحة', 'Invalid credentials'));
+                      }
+                    }}
+                    className="cursor-pointer rounded border border-teal-400/50 bg-teal-500/15 px-3 py-1.5 text-xs font-bold text-teal-200 hover:bg-teal-500/25"
+                  >
+                    {L('دخول لحساب محفوظ', 'Sign In')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowRecoverForm((v) => !v)}
+                    className="cursor-pointer rounded border border-slate-600 px-2.5 py-1.5 text-[11px] font-bold text-slate-300 hover:bg-slate-800"
+                  >
+                    {L('نسيت كلمة المرور؟', 'Forgot password?')}
                   </button>
                 </div>
+                {issuedRecoveryCode && (
+                  <div className="rounded-lg border border-amber-400/50 bg-amber-500/10 p-2.5 text-[11px] text-amber-100">
+                    <div className="font-bold">{L('رمز الاستعادة لمرة واحدة (احفظه بأمان — لن يظهر مرة أخرى):', 'One-time recovery code (save safely — shown once):')}</div>
+                    <div className="mt-1 select-all font-mono text-sm font-extrabold tracking-wider text-amber-200">{issuedRecoveryCode}</div>
+                  </div>
+                )}
+                {showRecoverForm && (
+                  <div className="space-y-2 rounded-lg border border-slate-700 bg-slate-950/70 p-3">
+                    <div className="text-[11px] font-bold text-slate-200">{L('استعادة الحساب برمز الاستعادة', 'Recover with one-time code')}</div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <input
+                        type="text"
+                        value={recoveryCodeInput}
+                        maxLength={24}
+                        onChange={(e) => setRecoveryCodeInput(e.target.value)}
+                        placeholder="RTQ-XXXX-XXXX-XXXX"
+                        className="rounded border border-slate-700 bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-100"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await onlineClient.recoverPermanentAccount({
+                            handle: handleInput,
+                            recoveryCode: recoveryCodeInput,
+                            newPassword: passwordInput,
+                          });
+                          if (res.ok) {
+                            setRecoveryCodeInput('');
+                            setPasswordInput('');
+                            setShowRecoverForm(false);
+                            if (res.recoveryCode) setIssuedRecoveryCode(res.recoveryCode);
+                            await onRefreshAccount();
+                            showToast(L('تمت استعادة الحساب وتجديد الرمز!', 'Account recovered & code rotated!'));
+                          } else {
+                            showToast(L('تحقق من الاسم ورمز الاستعادة وكلمة المرور الجديدة', `Recovery failed (${res.error || 'error'})`));
+                          }
+                        }}
+                        className="cursor-pointer rounded bg-amber-500 px-3 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-amber-400"
+                      >
+                        {L('تغيير كلمة المرور الآن', 'Reset Password')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {(onlineAccount?.moderationFlagged || (onlineAccount?.chatMutedUntil && onlineAccount.chatMutedUntil > Date.now())) && (
+                  <div className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-950/30 p-3">
+                    <div className="text-xs font-bold text-amber-200">
+                      {L('تم تقييد التفاعل مؤقتًا للمراجعة — يمكنك الاعتراض وطلب مراجعة بشرية', 'Temporary restriction active — request a human review')}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        type="text"
+                        value={appealReason}
+                        maxLength={240}
+                        onChange={(e) => setAppealReason(e.target.value)}
+                        placeholder={L('اشرح سبب اعتراضك باختصار', 'Briefly explain your appeal')}
+                        className="min-w-[180px] flex-1 rounded border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await onlineClient.submitSafetyAppeal(appealReason);
+                          if (res.ok) {
+                            setAppealReason('');
+                            setMyAppeals(await onlineClient.fetchMyAppeals());
+                            showToast(L('تم إرسال طلب الاعتراض للمراجعة', 'Appeal submitted for review'));
+                          } else {
+                            showToast(L('تعذر إرسال الاعتراض', `Appeal error (${res.error || 'failed'})`));
+                          }
+                        }}
+                        className="cursor-pointer rounded border border-amber-400/50 bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-100 hover:bg-amber-500/30"
+                      >
+                        {L('إرسال اعتراض', 'Submit Appeal')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {myAppeals.length > 0 && (
+                  <div className="space-y-1 text-[11px] text-slate-300">
+                    {myAppeals.map((a) => (
+                      <div key={a.id} className="flex items-center justify-between rounded border border-slate-800 bg-slate-950/60 px-2.5 py-1">
+                        <span>{L('اعتراض مراجعة', 'Appeal')}</span>
+                        <span className="font-bold text-amber-300">{a.status}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Detailed Safety Report Form & Status */}
+              <div className="rounded-xl border border-rose-500/30 bg-slate-900/60 p-4 space-y-2.5">
+                <div className="text-sm font-bold text-rose-200">{L('إرسال بلاغ أمان للمراجعة', 'Submit Safety Report')}</div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <select
+                    value={reportCategory}
+                    aria-label={L('فئة البلاغ', 'Report category')}
+                    onChange={(e) => setReportCategory(e.target.value as typeof reportCategory)}
+                    className="rounded border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                  >
+                    <option value="unsafe_behavior">{L('سلوك غير آمن', 'Unsafe behavior')}</option>
+                    <option value="harassment">{L('مضايقة أو إساءة', 'Harassment')}</option>
+                    <option value="inappropriate_name">{L('اسم غير لائق', 'Inappropriate name')}</option>
+                    <option value="cheating">{L('غش أو تلاعب', 'Cheating')}</option>
+                    <option value="privacy">{L('مشاركة بيانات خاصة', 'Privacy / PII')}</option>
+                    <option value="other">{L('أخرى', 'Other')}</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={reportTargetId}
+                    maxLength={16}
+                    onChange={(e) => setReportTargetId(e.target.value)}
+                    placeholder={L('معرّف اللاعب (اختياري EX-...)', 'Target ID (optional EX-...)')}
+                    className="rounded border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="text"
+                    value={reportReason}
+                    maxLength={240}
+                    onChange={(e) => setReportReason(e.target.value)}
+                    placeholder={L('اكتب تفاصيل البلاغ (5 أحرف على الأقل)', 'Describe the issue (min 5 chars)')}
+                    className="min-w-[200px] flex-1 rounded border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await onlineClient.submitSafetyReport({
+                        category: reportCategory,
+                        reason: reportReason,
+                        targetId: reportTargetId.trim() || undefined,
+                        roomCode: activeRoom?.code,
+                      });
+                      if (res.ok) {
+                        setReportReason('');
+                        setReportTargetId('');
+                        setMyReports(await onlineClient.fetchMyReports());
+                        showToast(L('تم تسجيل البلاغ للمراجعة', 'Safety report logged'));
+                      } else {
+                        showToast(L('تعذر إرسال البلاغ (تحقق من التفاصيل أو انتظر قليلًا)', `Could not submit (${res.error || 'error'})`));
+                      }
+                    }}
+                    className="cursor-pointer rounded border border-rose-400/40 bg-rose-500/20 px-3 py-2 text-xs font-bold text-rose-100 hover:bg-rose-500/30"
+                  >
+                    {L('إرسال البلاغ', 'Send Report')}
+                  </button>
+                </div>
+                {myReports.length > 0 && (
+                  <div className="space-y-1 pt-1">
+                    {myReports.slice(0, 5).map((r) => (
+                      <div key={r.id} className="flex items-center justify-between rounded bg-slate-950/60 px-2.5 py-1 text-[10px] text-slate-300">
+                        <span>{r.category}</span>
+                        <span className="font-mono-num font-bold text-amber-300">{r.status}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div>

@@ -98,47 +98,81 @@ export function GrandAdventuresModal({
     if (!activeAdv || !activeStage || submitting) return;
     const res = solveGrandAdventureStage(activeAdv.id, activeStageIdx, choiceId, seed, progress, {
       calibratedRigIds,
-      enforceRigCheck: false,
+      enforceRigCheck: Boolean(activeStage.requiredRigId),
     });
-    setFeedback({
-      ok: res.ok,
-      text: L(res.secretAr, res.secretEn),
-    });
+    if (!res.ok) {
+      setFeedback({
+        ok: false,
+        text: L(res.secretAr, res.secretEn),
+      });
+      return;
+    }
 
-    if (res.ok && !res.alreadyDone) {
+    if (!res.alreadyDone) {
       let verifiedXpGain = res.xpEarned;
       let verifiedCoinsGain = res.coinsEarned;
       let verifiedGemsGain = res.gemsEarned;
       let unlockedRareTool = res.rareToolId;
+      let verifiedText = L(res.secretAr, res.secretEn);
 
-      const chKey = `${activeAdv.id}:${activeStageIdx}:${seed}`;
-      const cached = signedChallengeRef.current;
-      if (onlineClient.getAccount() && cached && cached.key === chKey) {
+      if (onlineClient.getAccount()) {
         setSubmitting(true);
-        const waitMs = Math.max(0, 560 - (Date.now() - cached.challenge.issuedAt));
-        if (waitMs > 0) {
-          await new Promise((resolve) => window.setTimeout(resolve, waitMs));
-        }
         try {
-          const vRes = await onlineClient.submitLearningVerification({
-            challenge: cached.challenge,
-            answer: choiceId,
-            strictRig: false,
-          });
-          if (vRes.ok && vRes.verified && vRes.rewards) {
-            verifiedXpGain = vRes.rewards.xp;
-            verifiedCoinsGain = vRes.rewards.coins;
-            verifiedGemsGain = vRes.rewards.gems;
-            unlockedRareTool = vRes.rewards.rareToolId ?? unlockedRareTool;
-            signedChallengeRef.current = null;
+          const chKey = `${activeAdv.id}:${activeStageIdx}:${seed}`;
+          let ch = signedChallengeRef.current?.key === chKey ? signedChallengeRef.current.challenge : null;
+          if (!ch) {
+            const req = await onlineClient.requestLearningChallenge({
+              kind: 'grand_stage',
+              targetId: activeAdv.id,
+              stageIndex: activeStageIdx,
+              seed,
+            });
+            ch = req.ok && req.challenge ? req.challenge : null;
           }
+          if (!ch) {
+            setFeedback({
+              ok: false,
+              text: L('تعذر الحصول على تحدي التحقق من الخادم — حاول مجددًا.', 'Failed to request signed challenge from server — retry.'),
+            });
+            return;
+          }
+          const waitMs = Math.max(0, 560 - (Date.now() - ch.issuedAt));
+          if (waitMs > 0) {
+            await new Promise((resolve) => window.setTimeout(resolve, waitMs));
+          }
+          const vRes = await onlineClient.submitLearningVerification({
+            challenge: ch,
+            answer: choiceId,
+            strictRig: true,
+          });
+          if (!vRes.ok || !vRes.verified || !vRes.rewards) {
+            setFeedback({
+              ok: false,
+              text: L(
+                vRes.feedbackAr || 'تعذر توثيق المرحلة من الخادم — تأكد من معايرة الجهاز المطلوب.',
+                vRes.feedbackEn || 'Server verification rejected — ensure required 3D rig is calibrated.',
+              ),
+            });
+            return;
+          }
+          verifiedXpGain = vRes.rewards.xp;
+          verifiedCoinsGain = vRes.rewards.coins;
+          verifiedGemsGain = vRes.rewards.gems;
+          unlockedRareTool = vRes.rewards.rareToolId ?? unlockedRareTool;
+          signedChallengeRef.current = null;
+          verifiedText = `${verifiedText} ${L('(مُوثّق بالخادم ✓)', '(Server Verified ✓)')}`;
         } catch {
-          // graceful offline / fallback progression
+          setFeedback({
+            ok: false,
+            text: L('خطأ في الاتصال أثناء توثيق المرحلة من الخادم.', 'Network error while verifying expedition stage.'),
+          });
+          return;
         } finally {
           setSubmitting(false);
         }
       }
 
+      setFeedback({ ok: true, text: verifiedText });
       onProgressChange(res.nextProgress, {
         xpEarned: verifiedXpGain,
         coinsEarned: verifiedCoinsGain,
@@ -154,6 +188,8 @@ export function GrandAdventuresModal({
             : `${activeStage.titleEn}: +${verifiedXpGain} XP`,
         ),
       });
+    } else {
+      setFeedback({ ok: true, text: L(res.secretAr, res.secretEn) });
     }
   };
 

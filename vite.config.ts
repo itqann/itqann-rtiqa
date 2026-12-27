@@ -19,7 +19,7 @@ export default defineConfig({
         theme_color: '#0b161c',
         background_color: '#0b161c',
         display: 'fullscreen',
-        orientation: 'landscape',
+        orientation: 'any',
         start_url: '/',
         scope: '/',
         icons: [
@@ -85,12 +85,16 @@ export default defineConfig({
     host: '0.0.0.0',
     port: 3000,
     strictPort: true,
-    allowedHosts: true,
+    allowedHosts: process.env.RTIQA_ALLOWED_HOSTS
+      ? process.env.RTIQA_ALLOWED_HOSTS.split(',').map((h) => h.trim()).filter(Boolean)
+      : true,
     hmr: false,
   },
   preview: {
     host: '0.0.0.0',
     port: 3000,
-    allowedHosts: true,
+    allowedHosts: process.env.RTIQA_ALLOWED_HOSTS
+      ? process.env.RTIQA_ALLOWED_HOSTS.split(',').map((h) => h.trim()).filter(Boolean)
+      : true,
   },
 });

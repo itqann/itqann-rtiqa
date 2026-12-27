@@ -6,6 +6,7 @@ import {
   getCatalogItem,
   MapId,
   RARITY_META,
+  WeatherKind,
   WeatherMode,
   WORLD_HALF_SIZE,
 } from '../core/catalog';
@@ -40,12 +41,14 @@ import {
 } from './characterFactory';
 import {
   disposeGltfCaches,
+  evictGltfCacheOverBudget,
   GltfAssetKey,
   instantiateStaticGltfProp,
 } from './gltfHydrator';
+import { computeLodTier } from './assetLodManager';
 import { createProceduralTextureSet, ProceduralTextureSet } from './textures';
 import { createSkyDomeMaterial, createWaterShaderMaterial } from './shaders';
-import { RemotePlayerState } from '../core/onlineClient';
+import { RemotePlayerState, ServerSkyTrainState, ServerVehicleState } from '../core/onlineClient';
 import {
   BRIDGE_HALF_WIDTH,
   BRIDGE_X_CENTERS,
@@ -104,6 +107,8 @@ export interface EngineCallbacks {
   isPaused: () => boolean;
   onSnapshot: (nearbyVehicleId: string | null) => void;
   onOpenContext: (kind: 'loot' | 'duel' | 'rescue' | 'recall' | 'share' | 'relic' | 'npc' | 'home' | 'building', id: string) => void;
+  onPropToggled?: (propId: string, open: boolean) => void;
+  onVehicleBoardRequest?: (vehicleId: string | null) => void;
 }
 
 const _camTarget = new THREE.Vector3();
@@ -224,6 +229,9 @@ export class RtiqaWorldEngine {
       target: THREE.Vector3;
       targetHeading: number;
       jacketColor: string;
+      status: 'alive' | 'downed' | 'eliminated';
+      vehicleId: string | null;
+      crouching: boolean;
       labelSprite: THREE.Sprite;
       chatSprite?: THREE.Sprite;
       chatExpiresAt?: number;
@@ -233,6 +241,7 @@ export class RtiqaWorldEngine {
   private extendedBiomesGroup!: THREE.Group;
   private readonly regionMidPropGroups = new Map<string, THREE.Group>();
   private lastRegionLodAt = -1;
+  private lastBudgetSweepAt = -1;
   private isClimbing = false;
   private companionDrone!: THREE.Group;
   private currentBuddySkin: BuddySkinId = 'orb-classic';
@@ -320,6 +329,12 @@ export class RtiqaWorldEngine {
   private playerVelY = 0;
   private playerY = 0;
   private activeVehicleId: string | null = null;
+  private serverControlledWorld = false;
+  private serverDriverVehicleId: string | null = null;
+  private serverPassengerVehicleId: string | null = null;
+  private serverPassengerSeatIndex = 0;
+  private serverSkyTrainTarget: { x: number; z: number; heading: number } | null = null;
+  private readonly serverVehicleTargets = new Map<string, { kind: string; x: number; z: number; heading: number; occupied: boolean }>();
   private timeOfDay = 0.36;
   private timeMode: TimeMode = 'auto';
   private baseFogDensity = 0.0052;
@@ -331,6 +346,7 @@ export class RtiqaWorldEngine {
   private frameId = 0;
   private disposed = false;
   private pageHidden = false;
+  private contextLost = false;
   private readonly loadStartMs = performance.now();
   private loadTimeMs = 0;
   private frameCounter = 0;
@@ -376,6 +392,15 @@ export class RtiqaWorldEngine {
       antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
     });
+    // Guard against null WebGL info logs (e.g. on context loss or ANGLE/driver resets),
+    // which otherwise trigger `gl.getProgramInfoLog(program).trim()` crashes in Three.js 0.174.
+    const gl = this.renderer.getContext();
+    if (gl) {
+      const origProgramLog = gl.getProgramInfoLog.bind(gl);
+      gl.getProgramInfoLog = (program: WebGLProgram) => origProgramLog(program) ?? '';
+      const origShaderLog = gl.getShaderInfoLog.bind(gl);
+      gl.getShaderInfoLog = (shader: WebGLShader) => origShaderLog(shader) ?? '';
+    }
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
@@ -548,6 +573,7 @@ export class RtiqaWorldEngine {
     this.updateSkyLighting(0);
 
     this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored);
     window.addEventListener('resize', this.handleResize);
     this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
     window.addEventListener('pointermove', this.handlePointerMove);
@@ -556,7 +582,7 @@ export class RtiqaWorldEngine {
     this.renderer.domElement.addEventListener('wheel', this.handleWheel, { passive: true });
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
 
-    if (!this.isSoftwareGl) {
+    if (!this.isSoftwareGl && !this.isWebGlContextLost()) {
       this.renderer.compile(this.scene, this.camera);
     }
 
@@ -675,6 +701,149 @@ export class RtiqaWorldEngine {
 
   public setWeatherMode(mode: WeatherMode): void {
     this.match.setWeatherMode(mode);
+  }
+
+  public resetServerWorldControl(): void {
+    this.serverControlledWorld = false;
+    this.serverDriverVehicleId = null;
+    this.serverPassengerVehicleId = null;
+    this.serverPassengerSeatIndex = 0;
+    this.serverSkyTrainTarget = null;
+    this.serverVehicleTargets.clear();
+  }
+
+  public setServerEnvironment(weather: WeatherKind, timeOfDay: number): void {
+    this.serverControlledWorld = true;
+    if (this.match.weatherMode === 'auto') {
+      this.match.syncServerWeather(weather);
+    }
+    if (this.timeMode === 'auto' && Number.isFinite(timeOfDay)) {
+      this.timeOfDay = ((timeOfDay % 1) + 1) % 1;
+    }
+  }
+
+  private computeLocalSeatOffset(kind: string, seatIndex: number, heading: number): { dx: number; dy: number; dz: number } {
+    if (kind === 'sky-train') {
+      const localZ = ((seatIndex % 5) - 2) * 1.4;
+      const localX = seatIndex % 2 === 0 ? -0.42 : 0.42;
+      const sin = Math.sin(heading);
+      const cos = Math.cos(heading);
+      return { dx: localX * cos + localZ * sin, dy: 1.45, dz: -localX * sin + localZ * cos };
+    }
+    let localX = 0;
+    let localZ = 0;
+    let dy = 0.45;
+    if (kind === 'school-bus') {
+      dy = 0.55;
+      if (seatIndex > 0) {
+        const row = Math.floor((seatIndex - 1) / 2);
+        localX = seatIndex % 2 === 1 ? -0.52 : 0.52;
+        localZ = 0.9 - row * 1.15;
+      }
+    } else if (kind === 'shuttle') {
+      dy = 0.5;
+      if (seatIndex > 0) {
+        localX = seatIndex === 1 ? -0.48 : 0.48;
+        localZ = seatIndex >= 3 ? -0.95 : -0.25;
+      }
+    } else if (kind === 'boat') {
+      dy = 0.52;
+      if (seatIndex > 0) {
+        localX = seatIndex === 1 ? -0.42 : 0.42;
+        localZ = -0.75;
+      }
+    } else if (kind === 'eco-car') {
+      dy = 0.42;
+      if (seatIndex > 0) {
+        localX = 0.44;
+        localZ = -0.18;
+      }
+    }
+    const sin = Math.sin(heading);
+    const cos = Math.cos(heading);
+    return { dx: localX * cos + localZ * sin, dy, dz: -localX * sin + localZ * cos };
+  }
+
+  public setServerVehicles(
+    vehicles: ServerVehicleState[],
+    skyTrain?: ServerSkyTrainState,
+    myAccountId?: string | null,
+  ): void {
+    this.serverControlledWorld = true;
+    for (const sv of vehicles) {
+      this.serverVehicleTargets.set(sv.id, {
+        kind: sv.kind,
+        x: sv.x,
+        z: sv.z,
+        heading: sv.heading,
+        occupied: Boolean(sv.driverId || sv.passengerIds.length > 0),
+      });
+    }
+    if (skyTrain) {
+      this.serverSkyTrainTarget = {
+        x: skyTrain.x,
+        z: skyTrain.z,
+        heading: skyTrain.heading,
+      };
+    }
+
+    if (!myAccountId) return;
+    const p = this.match.getPlayer();
+    let matchedDriverId: string | null = null;
+    let matchedPassVehId: string | null = null;
+    let matchedSeatIdx = 0;
+
+    for (const sv of vehicles) {
+      if (sv.driverId === myAccountId) {
+        matchedDriverId = sv.id;
+        break;
+      }
+      const idx = sv.passengerIds.indexOf(myAccountId);
+      if (idx >= 0) {
+        matchedPassVehId = sv.id;
+        matchedSeatIdx = idx + 1;
+        break;
+      }
+    }
+    if (!matchedDriverId && !matchedPassVehId && skyTrain) {
+      const tIdx = skyTrain.passengerIds.indexOf(myAccountId);
+      if (tIdx >= 0) {
+        matchedPassVehId = 'sky-train';
+        matchedSeatIdx = tIdx;
+      }
+    }
+
+    this.serverDriverVehicleId = matchedDriverId;
+    this.serverPassengerVehicleId = matchedPassVehId;
+    this.serverPassengerSeatIndex = matchedSeatIdx;
+
+    const nextActiveId = matchedDriverId ?? matchedPassVehId;
+    if (p) {
+      if (nextActiveId) {
+        this.activeVehicleId = nextActiveId;
+        p.inVehicleId = nextActiveId;
+        const veh = this.vehicles.find((x) => x.path.id === nextActiveId);
+        if (veh) veh.occupied = true;
+      } else if (this.activeVehicleId) {
+        const oldVeh = this.vehicles.find((x) => x.path.id === this.activeVehicleId);
+        if (oldVeh) oldVeh.occupied = false;
+        this.activeVehicleId = null;
+        p.inVehicleId = null;
+        this.playerY = 0;
+      }
+    }
+  }
+
+  public applyRemotePropState(propId: string, open: boolean): void {
+    if (propId === 'home-pendant-lamp') {
+      this.homeLampOn = open;
+      if (this.homeLampMat) {
+        this.homeLampMat.emissiveIntensity = this.homeLampOn ? 0.78 : 0.04;
+        this.homeLampMat.color.setHex(this.homeLampOn ? 0xf59e0b : 0x64748b);
+      }
+    } else if (propId === 'home-shutters') {
+      for (const sp of this.shutterPivots) sp.open = open;
+    }
   }
 
   /**
@@ -1170,6 +1339,20 @@ export class RtiqaWorldEngine {
   public toggleVehicle(): boolean {
     const p = this.match.getPlayer();
     if (!p || p.status !== 'alive' || p.skydiving) return false;
+    if (this.serverControlledWorld && this.callbacks.onVehicleBoardRequest) {
+      if (this.activeVehicleId) {
+        this.callbacks.onVehicleBoardRequest(null);
+        return false;
+      }
+      if (this.trainGroup && Math.hypot(this.trainGroup.position.x - p.x, this.trainGroup.position.z - p.z) < 9.0) {
+        this.callbacks.onVehicleBoardRequest('sky-train');
+        return true;
+      }
+      const near = this.findNearestVehicle(p.x, p.z, 8.5);
+      if (!near) return false;
+      this.callbacks.onVehicleBoardRequest(near.path.id);
+      return true;
+    }
     if (this.activeVehicleId) {
       if (this.activeVehicleId !== 'sky-train') {
         const v = this.vehicles.find((x) => x.path.id === this.activeVehicleId);
@@ -1196,10 +1379,12 @@ export class RtiqaWorldEngine {
   }
 
   private getNearbyVehicleOrTrainId(x: number, z: number): string | null {
-    if (this.trainGroup && Math.hypot(this.trainGroup.position.x - x, this.trainGroup.position.z - z) < 6.4) {
+    const trainRange = this.serverControlledWorld ? 9.0 : 6.4;
+    const vehRange = this.serverControlledWorld ? 8.5 : 6.0;
+    if (this.trainGroup && Math.hypot(this.trainGroup.position.x - x, this.trainGroup.position.z - z) < trainRange) {
       return 'sky-train';
     }
-    return this.findNearestVehicle(x, z, 6.0)?.path.id ?? null;
+    return this.findNearestVehicle(x, z, vehRange)?.path.id ?? null;
   }
 
   private findNearestVehicle(x: number, z: number, maxDist: number): VehicleRuntime | null {
@@ -2082,6 +2267,7 @@ export class RtiqaWorldEngine {
             this.homeLampMat.color.setHex(this.homeLampOn ? 0xf59e0b : 0x64748b);
           }
           soundEngine.playUi();
+          this.callbacks.onPropToggled?.('home-pendant-lamp', this.homeLampOn);
           return this.homeLampOn ? 'lamp-on' : 'lamp-off';
         },
       });
@@ -2158,6 +2344,7 @@ export class RtiqaWorldEngine {
             const nextOpen = !this.shutterPivots[0].open;
             for (const sp of this.shutterPivots) sp.open = nextOpen;
             soundEngine.playUi();
+            this.callbacks.onPropToggled?.('home-shutters', nextOpen);
             return nextOpen ? 'shutters-open' : 'shutters-closed';
           },
         });
@@ -3368,15 +3555,24 @@ export class RtiqaWorldEngine {
           target: new THREE.Vector3(rp.x, rp.y, rp.z),
           targetHeading: rp.heading,
           jacketColor: rp.jacketColor,
+          status: rp.status,
+          vehicleId: rp.vehicleId ?? null,
+          crouching: Boolean(rp.crouching),
           labelSprite,
         };
         this.remoteRigs.set(rp.id, entry);
       }
-      entry.target.set(rp.x, rp.y, rp.z);
+      entry.status = rp.status;
+      entry.vehicleId = rp.vehicleId ?? null;
+      entry.crouching = Boolean(rp.crouching);
+      const vehicleElevation = entry.vehicleId ? 0.45 : 0;
+      entry.target.set(rp.x, rp.y + vehicleElevation, rp.z);
       entry.targetHeading = rp.heading;
       entry.rig.root.visible = rp.status !== 'eliminated';
       entry.rig.resonanceRing.visible = true;
-      (entry.rig.resonanceRing.material as THREE.MeshBasicMaterial).color.set(RESONANCE_META[rp.resonance].color);
+      (entry.rig.resonanceRing.material as THREE.MeshBasicMaterial).color.set(
+        entry.vehicleId ? '#fbbf24' : RESONANCE_META[rp.resonance].color,
+      );
     }
 
     for (const [id, entry] of this.remoteRigs.entries()) {
@@ -5045,7 +5241,7 @@ export class RtiqaWorldEngine {
     }
   }
 
-  private syncLoot(): void {
+  public syncLoot(): void {
     const camX = this.camera.position.x;
     const camZ = this.camera.position.z;
     for (const l of this.match.loot) {
@@ -5178,7 +5374,8 @@ export class RtiqaWorldEngine {
 
   private updateSkyLighting(dt: number): void {
     if (this.timeMode === 'auto') {
-      this.timeOfDay = (this.timeOfDay + dt / 180) % 1;
+      const rate = this.serverControlledWorld ? 360 : 180;
+      this.timeOfDay = (this.timeOfDay + dt / rate) % 1;
     }
 
     const sunAngle = (this.timeOfDay - 0.25) * Math.PI * 2;
@@ -5274,8 +5471,12 @@ export class RtiqaWorldEngine {
   private updateVehicles(dt: number): void {
     const p = this.match.getPlayer();
     for (const v of this.vehicles) {
-      if (v.pilotMesh) v.pilotMesh.visible = v.occupied;
-      if (v.occupied && p && p.inVehicleId === v.path.id) {
+      const srvTarget = this.serverControlledWorld ? this.serverVehicleTargets.get(v.path.id) : undefined;
+      const isLocalDriver = this.serverControlledWorld
+        ? this.serverDriverVehicleId === v.path.id && Boolean(p)
+        : v.occupied && Boolean(p && p.inVehicleId === v.path.id);
+      if (v.pilotMesh) v.pilotMesh.visible = this.serverControlledWorld ? Boolean(srvTarget?.occupied) : v.occupied;
+      if (isLocalDriver && p) {
         const input = this.callbacks.getInput();
         const steer = -input.x;
         const drive = input.y;
@@ -5333,6 +5534,27 @@ export class RtiqaWorldEngine {
         if (Math.abs(drive) > 0.1 && this.engineHumTimer <= 0) {
           this.engineHumTimer = 0.22;
           soundEngine.playEngineHum(Math.abs(drive) * (turbo > 1 ? 1 : 0.72), v.path.kind === 'boat');
+        }
+      } else if (srvTarget) {
+        const lerpAlpha = Math.min(1, dt * 10);
+        const jumpDist = Math.hypot(srvTarget.x - v.x, srvTarget.z - v.z);
+        if (jumpDist > 18) {
+          v.x = srvTarget.x;
+          v.z = srvTarget.z;
+        } else {
+          v.x = THREE.MathUtils.lerp(v.x, srvTarget.x, lerpAlpha);
+          v.z = THREE.MathUtils.lerp(v.z, srvTarget.z, lerpAlpha);
+        }
+        v.heading = srvTarget.heading;
+        v.occupied = srvTarget.occupied;
+        const idleY = v.path.kind === 'boat' ? 0.05 + Math.sin(this.elapsed * 2.8 + v.x * 0.25) * 0.04 : 0;
+        v.group.position.set(v.x, idleY, v.z);
+        v.group.rotation.y = v.heading;
+        v.group.rotation.z = THREE.MathUtils.lerp(v.group.rotation.z, 0, Math.min(1, dt * 6));
+        if (this.serverPassengerVehicleId === v.path.id && p) {
+          const off = this.computeLocalSeatOffset(v.path.kind, this.serverPassengerSeatIndex, v.heading);
+          this.playerY = off.dy;
+          this.match.setPlayerTransform(v.x + off.dx, off.dy, v.z + off.dz, v.heading, 0, true);
         }
       } else {
         const next = v.path.pos + v.path.dir * v.path.speed * dt;
@@ -5414,7 +5636,7 @@ export class RtiqaWorldEngine {
     const beaconPulse = (Math.sin(this.elapsed * 3.8) > 0.25) ? 0xef4444 : 0x450a0a;
     for (const bm of this.towerBeacons) bm.color.setHex(beaconPulse);
 
-    // Distance-tiered Region Streaming LOD for outer decorative portals (every 0.25s)
+    // Distance-tiered Region Streaming LOD for outer decorative portals & remote rigs (every 0.25s)
     if (this.elapsed - this.lastRegionLodAt >= 0.25) {
       this.lastRegionLodAt = this.elapsed;
       const pLod = this.match.getPlayer();
@@ -5426,6 +5648,26 @@ export class RtiqaWorldEngine {
         }
         // Keep active region query exercised
         void findActiveRegionAt(pLod.x, pLod.z);
+      }
+      // Apply distance-tier LOD to remote player rigs using computeLodTier
+      const camX = this.camera.position.x;
+      const camY = this.camera.position.y;
+      const camZ = this.camera.position.z;
+      for (const entry of this.remoteRigs.values()) {
+        const pos = entry.rig.root.position;
+        const dist = Math.hypot(pos.x - camX, pos.y - camY, pos.z - camZ);
+        const tier = computeLodTier(dist);
+        const visible = entry.status !== 'eliminated' && tier !== 'culled';
+        entry.rig.root.visible = visible;
+        const showLabels = visible && (tier === 'high' || tier === 'medium');
+        entry.labelSprite.visible = showLabels;
+        if (entry.chatSprite) entry.chatSprite.visible = showLabels;
+        entry.rig.resonanceRing.visible = visible;
+      }
+      // Periodic LRU asset budget eviction sweep every 10s
+      if (this.elapsed - this.lastBudgetSweepAt >= 10) {
+        this.lastBudgetSweepAt = this.elapsed;
+        evictGltfCacheOverBudget();
       }
     }
 
@@ -5492,13 +5734,26 @@ export class RtiqaWorldEngine {
       });
     }
 
-    // Smooth proximity-activated swinging double doors & interactive hinged shutters
+    // Smooth proximity-activated swinging double doors (for local AND remote players) & interactive hinged shutters
     for (const door of this.animatedDoors) {
-      const nearPlayer =
-        localPlayer &&
-        this.match.phase === 'playing' &&
-        Math.hypot(localPlayer.x - door.hingeX, localPlayer.z - door.hingeZ) < 5.6;
-      const targetOpen = nearPlayer ? 1 : 0;
+      let nearAny =
+        Boolean(
+          localPlayer &&
+            this.match.phase === 'playing' &&
+            Math.hypot(localPlayer.x - door.hingeX, localPlayer.z - door.hingeZ) < 5.6,
+        );
+      if (!nearAny && this.match.phase === 'playing') {
+        for (const rem of this.remoteRigs.values()) {
+          if (rem.status !== 'eliminated') {
+            const rp = rem.rig.root.position;
+            if (Math.hypot(rp.x - door.hingeX, rp.z - door.hingeZ) < 5.6) {
+              nearAny = true;
+              break;
+            }
+          }
+        }
+      }
+      const targetOpen = nearAny ? 1 : 0;
       door.openT += (targetOpen - door.openT) * Math.min(1, dt * 6);
       const swing = door.openT * (Math.PI * 0.46);
       door.leftPivot.rotation.y = -swing;
@@ -5510,15 +5765,42 @@ export class RtiqaWorldEngine {
       sp.pivot.rotation.y = sp.baseRotY + sp.side * (1 - sp.openT) * 1.15;
     }
 
-    // Animated Rtiqa Electric Metro Train
+    // Animated Rtiqa Electric Metro Train (server-authoritative when online room active)
     if (this.trainGroup) {
-      const tp = getTrainPose(this.elapsed);
-      this.trainGroup.position.set(tp.x, 0.08, tp.z);
-      this.trainGroup.rotation.y = tp.heading;
-      const pTrain = this.match.getPlayer();
-      if (pTrain && pTrain.inVehicleId === 'sky-train') {
-        this.playerY = 1.45;
-        this.match.setPlayerTransform(tp.x, 1.45, tp.z, tp.heading, 13.5 * dt, false);
+      if (this.serverControlledWorld && this.serverSkyTrainTarget) {
+        const st = this.serverSkyTrainTarget;
+        const jumpD = Math.hypot(st.x - this.trainGroup.position.x, st.z - this.trainGroup.position.z);
+        if (jumpD > 18) {
+          this.trainGroup.position.set(st.x, 0.08, st.z);
+        } else {
+          const a = Math.min(1, dt * 10);
+          this.trainGroup.position.x = THREE.MathUtils.lerp(this.trainGroup.position.x, st.x, a);
+          this.trainGroup.position.z = THREE.MathUtils.lerp(this.trainGroup.position.z, st.z, a);
+          this.trainGroup.position.y = 0.08;
+        }
+        this.trainGroup.rotation.y = st.heading;
+        const pTrain = this.match.getPlayer();
+        if (pTrain && (this.serverPassengerVehicleId === 'sky-train' || pTrain.inVehicleId === 'sky-train')) {
+          const off = this.computeLocalSeatOffset('sky-train', this.serverPassengerSeatIndex, st.heading);
+          this.playerY = off.dy;
+          this.match.setPlayerTransform(
+            this.trainGroup.position.x + off.dx,
+            off.dy,
+            this.trainGroup.position.z + off.dz,
+            st.heading,
+            0,
+            true,
+          );
+        }
+      } else {
+        const tp = getTrainPose(this.elapsed);
+        this.trainGroup.position.set(tp.x, 0.08, tp.z);
+        this.trainGroup.rotation.y = tp.heading;
+        const pTrain = this.match.getPlayer();
+        if (pTrain && pTrain.inVehicleId === 'sky-train') {
+          this.playerY = 1.45;
+          this.match.setPlayerTransform(tp.x, 1.45, tp.z, tp.heading, 13.5 * dt, false);
+        }
       }
     }
 
@@ -5968,15 +6250,16 @@ export class RtiqaWorldEngine {
         entry.chatSprite.material.dispose();
         entry.chatSprite = undefined;
       }
+      if (!entry.rig.root.visible) continue;
       const moveSpeed = entry.rig.root.position.distanceTo(prevPos) / Math.max(0.01, dt);
       animateExplorerRig(entry.rig, this.elapsed, dt, {
-        speed: moveSpeed,
-        sprinting: moveSpeed > 5,
-        crouching: false,
-        swimming: isInWater(entry.rig.root.position.x, entry.rig.root.position.z),
+        speed: entry.vehicleId ? 0 : moveSpeed,
+        sprinting: !entry.vehicleId && moveSpeed > 5,
+        crouching: entry.crouching || Boolean(entry.vehicleId),
+        swimming: !entry.vehicleId && isInWater(entry.rig.root.position.x, entry.rig.root.position.z),
         skydiving: entry.rig.root.position.y > 12,
         parachuteOpen: entry.rig.root.position.y > 14,
-        downed: false,
+        downed: entry.status === 'downed',
         casting: false,
       });
     }
@@ -6228,9 +6511,15 @@ export class RtiqaWorldEngine {
     };
   }
 
+  private isWebGlContextLost(): boolean {
+    if (this.contextLost) return true;
+    const gl = this.renderer.getContext();
+    return Boolean(gl && typeof gl.isContextLost === 'function' && gl.isContextLost());
+  }
+
   private tick = (): void => {
     if (this.disposed) return;
-    if (this.pageHidden) {
+    if (this.pageHidden || this.isWebGlContextLost()) {
       this.frameId = window.setTimeout(this.tick, 250);
       return;
     }
@@ -6318,6 +6607,13 @@ export class RtiqaWorldEngine {
 
   private handleContextLost = (e: Event): void => {
     e.preventDefault();
+    this.contextLost = true;
+  };
+
+  private handleContextRestored = (): void => {
+    this.contextLost = false;
+    if (this.disposed) return;
+    this.renderer.render(this.scene, this.camera);
   };
 
   private handleResize = (): void => {
@@ -6327,7 +6623,9 @@ export class RtiqaWorldEngine {
     this.camera.aspect = width / Math.max(height, 1);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
-    this.renderer.render(this.scene, this.camera);
+    if (!this.isWebGlContextLost()) {
+      this.renderer.render(this.scene, this.camera);
+    }
   };
 
   public dispose(): void {
@@ -6343,6 +6641,7 @@ export class RtiqaWorldEngine {
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
     this.renderer.domElement.removeEventListener('wheel', this.handleWheel);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
 
     if (this.ambientMotes) {
       this.ambientMotes.geometry.dispose();

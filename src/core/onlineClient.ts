@@ -1,4 +1,4 @@
-import { MapId } from './catalog';
+import { MapId, WeatherKind } from './catalog';
 import { ChallengeKind } from './challenges';
 import { MatchMode, ResonanceElement } from './matchEngine';
 import type { ArenaMatchResult, ArenaRobotSnapshot, RobotBehaviorId, RobotPolicy } from './advancedAiSystems';
@@ -56,6 +56,11 @@ export interface LiveWorldStatus {
 
 export interface OnlineAccount {
   id: string;
+  handle?: string | null;
+  isPermanent?: boolean;
+  hasRecoveryCode?: boolean;
+  moderationFlagged?: boolean;
+  chatMutedUntil?: number | null;
   displayName: string;
   countryCode: string;
   ageBracket: 'child' | 'teen' | 'adult';
@@ -86,7 +91,31 @@ export interface RemotePlayerState {
   resonance: ResonanceElement;
   status: 'alive' | 'downed' | 'eliminated';
   jacketColor: string;
+  vehicleId?: string | null;
+  vehicleRole?: 'driver' | 'passenger' | null;
+  seatIndex?: number | null;
+  crouching?: boolean;
   lastMoveAt: number;
+}
+
+export interface ServerVehicleState {
+  id: string;
+  kind: string;
+  x: number;
+  z: number;
+  heading: number;
+  capacity: number;
+  driverId: string | null;
+  passengerIds: string[];
+}
+
+export interface ServerSkyTrainState {
+  id: 'sky-train';
+  x: number;
+  z: number;
+  heading: number;
+  capacity: number;
+  passengerIds: string[];
 }
 
 export interface MultiplayerRoomInfo {
@@ -136,6 +165,8 @@ export interface DailyEventInfo {
   rewardXp: number;
   rewardRating: number;
   kind: string;
+  claimed?: boolean;
+  qualified?: boolean;
 }
 
 export interface ClubInfo {
@@ -162,6 +193,34 @@ export interface PresetMessage {
 }
 
 const TOKEN_KEY = 'rtiqa-world.session-token.v1';
+
+const RAW_API_BASE = (() => {
+  try {
+    const raw = (import.meta as unknown as { env?: Record<string, string | undefined> })?.env?.VITE_RTIQA_API_URL;
+    if (!raw || typeof raw !== 'string') return '';
+    const u = new URL(raw.trim());
+    if (u.protocol !== 'https:' && u.hostname !== 'localhost' && u.hostname !== '127.0.0.1') return '';
+    return u.origin;
+  } catch {
+    return '';
+  }
+})();
+
+export function resolveApiUrl(apiPath: string): string {
+  return RAW_API_BASE ? `${RAW_API_BASE}${apiPath}` : apiPath;
+}
+
+export function resolveWsUrl(): string {
+  if (RAW_API_BASE) {
+    const u = new URL(RAW_API_BASE);
+    const wsProto = u.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${wsProto}//${u.host}/ws`;
+  }
+  const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
+  return `${proto}://${window.location.host}/ws`;
+}
+
+const API_CREDENTIALS: RequestCredentials = RAW_API_BASE ? 'include' : 'same-origin';
 
 export interface ServerDuelPrompt {
   id: string;
@@ -194,6 +253,16 @@ export interface RemoteAbilityFxEvent {
   color: string;
 }
 
+export interface ServerLootSnapshotItem {
+  id: string;
+  x: number;
+  z: number;
+  itemId: string;
+  rarity: string;
+  kp: number;
+  openedBy: string | null;
+}
+
 export interface OnlineCallbacks {
   onStatus?: (connected: boolean) => void;
   onRoom?: (room: MultiplayerRoomInfo | null) => void;
@@ -206,7 +275,17 @@ export interface OnlineCallbacks {
   onAntiCheatCorrection?: (x: number, y: number, z: number) => void;
   onRemotePing?: (fromName: string, x: number, z: number) => void;
   onRemoteAbilityFx?: (fx: RemoteAbilityFxEvent) => void;
+  onServerLootSync?: (loot: ServerLootSnapshotItem[]) => void;
+  onLootOpened?: (ev: { lootId: string; byId: string; kpGain: number }) => void;
   onPresetChat?: (msg: { fromId: string; fromName: string; textAr: string; textEn: string }) => void;
+  onEnvironmentSync?: (env: { weather: WeatherKind; timeOfDay: number }) => void;
+  onVehiclesSync?: (data: { vehicles: ServerVehicleState[]; skyTrain?: ServerSkyTrainState }) => void;
+  onPropState?: (ev: { propId: string; open: boolean; byId?: string }) => void;
+  onAllPropsSync?: (props: Record<string, boolean>) => void;
+  onRigState?: (ev: { rigId: string; value: number; calibrated: boolean; byId?: string }) => void;
+  onWorldIncidentUpdate?: (inc: { id: string; progress: number; goal: number; completed: boolean }) => void;
+  onWorldEventUpdate?: (ev: { id: string; progress: number; goal: number; contributorCount: number; completed: boolean }) => void;
+  onNpcEffect?: (ev: { byId: string; npcId: string; shield: number; focus: number }) => void;
   onError?: (err: string) => void;
 }
 
@@ -221,10 +300,14 @@ class RtiqaOnlineClient {
   private lastStateSentAt = 0;
 
   constructor() {
+    // Keep bearer token strictly in JS memory (never persist in localStorage/sessionStorage).
+    // Clear any legacy tokens stored by older builds.
+    this.token = null;
     try {
-      this.token = window.sessionStorage.getItem(TOKEN_KEY) || window.localStorage.getItem(TOKEN_KEY);
+      window.sessionStorage.removeItem(TOKEN_KEY);
+      window.localStorage.removeItem(TOKEN_KEY);
     } catch {
-      this.token = null;
+      // Ignore storage errors
     }
   }
 
@@ -245,7 +328,10 @@ class RtiqaOnlineClient {
   }
 
   private getHeaders(): HeadersInit {
-    const h: Record<string, string> = { 'Content-Type': 'application/json' };
+    const h: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'rtiqa-world',
+    };
     if (this.token) h.Authorization = `Bearer ${this.token}`;
     return h;
   }
@@ -257,13 +343,8 @@ class RtiqaOnlineClient {
   private persistToken(token: string | null): void {
     this.token = token;
     try {
-      if (token) {
-        window.sessionStorage.setItem(TOKEN_KEY, token);
-        window.localStorage.setItem(TOKEN_KEY, token);
-      } else {
-        window.sessionStorage.removeItem(TOKEN_KEY);
-        window.localStorage.removeItem(TOKEN_KEY);
-      }
+      window.sessionStorage.removeItem(TOKEN_KEY);
+      window.localStorage.removeItem(TOKEN_KEY);
     } catch {
       // Ignore storage errors
     }
@@ -278,7 +359,7 @@ class RtiqaOnlineClient {
   public async ensureSession(displayName?: string, ageBracket?: 'child' | 'teen' | 'adult'): Promise<OnlineAccount | null> {
     const isRoutineCheck = !displayName && !ageBracket;
     if (isRoutineCheck) {
-      if (this.account && this.token && Date.now() - this.lastSessionVerifiedAt < 30_000) {
+      if (this.account && Date.now() - this.lastSessionVerifiedAt < 30_000) {
         this.connectWs();
         return this.account;
       }
@@ -292,28 +373,35 @@ class RtiqaOnlineClient {
 
     const run = async (): Promise<OnlineAccount | null> => {
       try {
-        if (this.token && isRoutineCheck) {
-          const meRes = await fetch('/api/v1/auth/me', { headers: this.getHeaders() });
-          if (meRes.ok) {
-            const data = (await meRes.json()) as { account: OnlineAccount };
-            this.account = data.account;
-            this.lastSessionVerifiedAt = Date.now();
-            this.connectWs();
+        // Restore existing session from either in-memory Bearer token OR HttpOnly cookie
+        if (isRoutineCheck) {
+          const statusRes = await fetch(resolveApiUrl('/api/v1/auth/status'), {
+            headers: this.getHeaders(),
+            credentials: API_CREDENTIALS,
+          });
+          if (statusRes.ok) {
+            const data = (await statusRes.json()) as { authenticated: boolean; account: OnlineAccount | null };
+            if (data.authenticated && data.account) {
+              this.account = data.account;
+              this.lastSessionVerifiedAt = Date.now();
+              this.connectWs();
+              return this.account;
+            }
+            this.persistToken(null);
+            this.account = null;
+          } else if (statusRes.status === 429 || statusRes.status >= 500) {
+            this.recordRetryAfter(statusRes);
             return this.account;
-          }
-          if (meRes.status === 429 || meRes.status >= 500) {
-            this.recordRetryAfter(meRes);
-            return this.account;
-          }
-          if (meRes.status === 401) {
+          } else if (statusRes.status === 401) {
             this.persistToken(null);
             this.account = null;
           }
         }
 
-        const res = await fetch('/api/v1/auth/session', {
+        const res = await fetch(resolveApiUrl('/api/v1/auth/session'), {
           method: 'POST',
           headers: this.getHeaders(),
+          credentials: API_CREDENTIALS,
           body: JSON.stringify({ displayName, ageBracket }),
         });
         if (!res.ok) {
@@ -322,8 +410,10 @@ class RtiqaOnlineClient {
           }
           return this.account;
         }
-        const data = (await res.json()) as { token: string; account: OnlineAccount };
-        this.persistToken(data.token);
+        const data = (await res.json()) as { token?: string; account: OnlineAccount };
+        if (data.token) {
+          this.persistToken(data.token);
+        }
         this.account = data.account;
         this.lastSessionVerifiedAt = Date.now();
         this.connectWs();
@@ -347,18 +437,18 @@ class RtiqaOnlineClient {
   }
 
   public connectWs(): void {
-    if (!this.token) return;
+    // Allow WS connection whenever we have an account (browser sends HttpOnly cookie) OR an explicit token
+    if (!this.token && !this.account) return;
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
       return;
     }
     try {
-      const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
-      const url = `${proto}://${window.location.host}/ws`;
+      const url = resolveWsUrl();
       const ws = new WebSocket(url);
       this.ws = ws;
 
       ws.onopen = () => {
-        ws.send(JSON.stringify({ type: 'auth:hello', token: this.token }));
+        ws.send(JSON.stringify(this.token ? { type: 'auth:hello', token: this.token } : { type: 'auth:hello' }));
       };
 
       ws.onmessage = (event) => {
@@ -375,7 +465,16 @@ class RtiqaOnlineClient {
           } else if (type === 'matchmaking:matched') {
             this.callbacks.onMatchmaking?.(false, 0);
           } else if (type === 'match:snapshot') {
-            const snap = msg.snapshot as { room: MultiplayerRoomInfo };
+            const snap = msg.snapshot as {
+              room: MultiplayerRoomInfo;
+              loot?: ServerLootSnapshotItem[];
+              weather?: WeatherKind;
+              timeOfDay?: number;
+              vehicles?: ServerVehicleState[];
+              skyTrain?: ServerSkyTrainState;
+              propStates?: Record<string, boolean>;
+              calibratedRigs?: Record<string, { value: number; calibrated: boolean; byId: string }>;
+            };
             if (snap?.room) {
               this.room = snap.room;
               this.remotePlayers.clear();
@@ -384,6 +483,21 @@ class RtiqaOnlineClient {
               }
               this.callbacks.onRoom?.(snap.room);
               this.callbacks.onRemotePlayers?.(Array.from(this.remotePlayers.values()));
+              if (Array.isArray(snap.loot)) this.callbacks.onServerLootSync?.(snap.loot);
+              if (snap.weather && typeof snap.timeOfDay === 'number') {
+                this.callbacks.onEnvironmentSync?.({ weather: snap.weather, timeOfDay: snap.timeOfDay });
+              }
+              if (Array.isArray(snap.vehicles)) {
+                this.callbacks.onVehiclesSync?.({ vehicles: snap.vehicles, skyTrain: snap.skyTrain });
+              }
+              if (snap.propStates) {
+                this.callbacks.onAllPropsSync?.(snap.propStates);
+              }
+              if (snap.calibratedRigs) {
+                for (const [rigId, st] of Object.entries(snap.calibratedRigs)) {
+                  this.callbacks.onRigState?.({ rigId, value: st.value, calibrated: st.calibrated, byId: st.byId });
+                }
+              }
               if (msg.reconnected) this.callbacks.onReconnected?.(snap.room.code);
             }
           } else if (type === 'match:tick') {
@@ -393,6 +507,67 @@ class RtiqaOnlineClient {
               if (p.id !== this.account?.id) this.remotePlayers.set(p.id, p);
             }
             this.callbacks.onRemotePlayers?.(Array.from(this.remotePlayers.values()));
+            if (msg.weather && typeof msg.timeOfDay === 'number') {
+              this.callbacks.onEnvironmentSync?.({ weather: msg.weather as WeatherKind, timeOfDay: msg.timeOfDay });
+            }
+            if (Array.isArray(msg.vehicles)) {
+              this.callbacks.onVehiclesSync?.({
+                vehicles: msg.vehicles as ServerVehicleState[],
+                skyTrain: msg.skyTrain as ServerSkyTrainState | undefined,
+              });
+            }
+          } else if (type === 'vehicle:state') {
+            if (Array.isArray(msg.vehicles)) {
+              this.callbacks.onVehiclesSync?.({
+                vehicles: msg.vehicles as ServerVehicleState[],
+                skyTrain: msg.skyTrain as ServerSkyTrainState | undefined,
+              });
+            }
+          } else if (type === 'vehicle:board_result') {
+            if (!msg.ok && msg.error) {
+              this.callbacks.onError?.(String(msg.error));
+            }
+          } else if (type === 'world:prop_state') {
+            this.callbacks.onPropState?.({
+              propId: String(msg.propId || ''),
+              open: Boolean(msg.open),
+              byId: msg.byId ? String(msg.byId) : undefined,
+            });
+          } else if (type === 'world:rig_state') {
+            this.callbacks.onRigState?.({
+              rigId: String(msg.rigId || ''),
+              value: Number(msg.value) || 0,
+              calibrated: Boolean(msg.calibrated),
+              byId: msg.byId ? String(msg.byId) : undefined,
+            });
+          } else if (type === 'world:incident_updated') {
+            const inc = (msg.incident ?? msg) as { id?: string; progress?: number; goal?: number; completed?: boolean };
+            if (inc.id) {
+              this.callbacks.onWorldIncidentUpdate?.({
+                id: String(inc.id),
+                progress: Number(inc.progress) || 0,
+                goal: Number(inc.goal) || 100,
+                completed: Boolean(inc.completed),
+              });
+            }
+          } else if (type === 'world:event_updated') {
+            const ev = (msg.event ?? msg) as { id?: string; progress?: number; goal?: number; contributorCount?: number; completed?: boolean };
+            if (ev.id) {
+              this.callbacks.onWorldEventUpdate?.({
+                id: String(ev.id),
+                progress: Number(ev.progress) || 0,
+                goal: Number(ev.goal) || 100,
+                contributorCount: Number(ev.contributorCount) || 0,
+                completed: Boolean(ev.completed),
+              });
+            }
+          } else if (type === 'npc:effect') {
+            this.callbacks.onNpcEffect?.({
+              byId: String(msg.byId || ''),
+              npcId: String(msg.npcId || ''),
+              shield: Number(msg.shield) || 0,
+              focus: Number(msg.focus) || 0,
+            });
           } else if (type === 'match:over') {
             const res = msg.result as { winnerTeamId: number; payouts: Array<{ id: string; victory: boolean; verifiedXp: number; ratingDelta: number }> };
             this.callbacks.onServerMatchOver?.(res);
@@ -416,9 +591,46 @@ class RtiqaOnlineClient {
             this.callbacks.onRemotePlayers?.([]);
           } else if (type === 'match:started') {
             const room = msg.room as MultiplayerRoomInfo;
+            const snap = msg.snapshot as
+              | {
+                  loot?: ServerLootSnapshotItem[];
+                  weather?: WeatherKind;
+                  timeOfDay?: number;
+                  vehicles?: ServerVehicleState[];
+                  skyTrain?: ServerSkyTrainState;
+                  propStates?: Record<string, boolean>;
+                  calibratedRigs?: Record<string, { value: number; calibrated: boolean; byId: string }>;
+                }
+              | undefined;
             this.room = room;
+            this.remotePlayers.clear();
+            for (const p of room.players) {
+              if (p.id !== this.account?.id) this.remotePlayers.set(p.id, p);
+            }
             this.callbacks.onRoom?.(room);
             this.callbacks.onMatchStarted?.(room);
+            if (Array.isArray(snap?.loot)) this.callbacks.onServerLootSync?.(snap.loot);
+            if (snap?.weather && typeof snap.timeOfDay === 'number') {
+              this.callbacks.onEnvironmentSync?.({ weather: snap.weather, timeOfDay: snap.timeOfDay });
+            }
+            if (Array.isArray(snap?.vehicles)) {
+              this.callbacks.onVehiclesSync?.({ vehicles: snap.vehicles, skyTrain: snap.skyTrain });
+            }
+            if (snap?.propStates) {
+              this.callbacks.onAllPropsSync?.(snap.propStates);
+            }
+            if (snap?.calibratedRigs) {
+              for (const [rigId, st] of Object.entries(snap.calibratedRigs)) {
+                this.callbacks.onRigState?.({ rigId, value: st.value, calibrated: st.calibrated, byId: st.byId });
+              }
+            }
+            this.callbacks.onRemotePlayers?.(Array.from(this.remotePlayers.values()));
+          } else if (type === 'loot:opened') {
+            this.callbacks.onLootOpened?.({
+              lootId: String(msg.lootId || ''),
+              byId: String(msg.byId || ''),
+              kpGain: Number(msg.kpGain) || 0,
+            });
           } else if (type === 'player:updated') {
             const p = msg.player as RemotePlayerState;
             if (p && p.id !== this.account?.id) {
@@ -471,7 +683,7 @@ class RtiqaOnlineClient {
         this.ws = null;
         if (this.reconnectTimer) window.clearTimeout(this.reconnectTimer);
         this.reconnectTimer = window.setTimeout(() => {
-          if (this.token) this.connectWs();
+          if (this.token || this.account) this.connectWs();
         }, 3500);
       };
 
@@ -537,7 +749,7 @@ class RtiqaOnlineClient {
 
   public async fetchMatchHistory(): Promise<MatchRecordEntry[]> {
     try {
-      const res = await fetch('/api/v1/games/records', { headers: this.getHeaders() });
+      const res = await fetch(resolveApiUrl('/api/v1/games/records'), { headers: this.getHeaders(), credentials: API_CREDENTIALS });
       const data = res.ok ? ((await res.json()) as { records: MatchRecordEntry[] }) : null;
       return data?.records ?? [];
     } catch {
@@ -552,6 +764,8 @@ class RtiqaOnlineClient {
     heading: number;
     resonance: ResonanceElement;
     status: 'alive' | 'downed' | 'eliminated';
+    vehicleId?: string | null;
+    crouching?: boolean;
   }): void {
     if (!this.room || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     const now = performance.now();
@@ -570,9 +784,34 @@ class RtiqaOnlineClient {
     this.ws.send(JSON.stringify({ type: 'chat:preset', presetId }));
   }
 
+  public requestBoardVehicle(vehicleId: string): void {
+    if (!this.room || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(JSON.stringify({ type: 'vehicle:board', vehicleId }));
+  }
+
+  public requestExitVehicle(): void {
+    if (!this.room || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(JSON.stringify({ type: 'vehicle:exit' }));
+  }
+
+  public sendPropToggle(propId: string, open?: boolean): void {
+    if (!this.room || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(JSON.stringify({ type: 'world:prop_toggle', propId, open }));
+  }
+
+  public sendRigState(rigId: string, value: number, calibrated: boolean): void {
+    if (!this.room || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(JSON.stringify({ type: 'world:rig_update', rigId, value, calibrated }));
+  }
+
+  public sendNpcInteract(npcId: string): void {
+    if (!this.room || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(JSON.stringify({ type: 'npc:interact', npcId }));
+  }
+
   public async fetchLeaderboards(): Promise<{ seasonNameAr: string; seasonNameEn: string; entries: LeaderboardEntry[] } | null> {
     try {
-      const res = await fetch('/api/v1/leaderboards');
+      const res = await fetch(resolveApiUrl('/api/v1/leaderboards'));
       return res.ok ? await res.json() : null;
     } catch {
       return null;
@@ -581,7 +820,7 @@ class RtiqaOnlineClient {
 
   public async fetchTournaments(): Promise<TournamentInfo[]> {
     try {
-      const res = await fetch('/api/v1/tournaments');
+      const res = await fetch(resolveApiUrl('/api/v1/tournaments'));
       const data = res.ok ? ((await res.json()) as { tournaments: TournamentInfo[] }) : null;
       return data?.tournaments ?? [];
     } catch {
@@ -591,9 +830,10 @@ class RtiqaOnlineClient {
 
   public async registerTournament(id: string): Promise<boolean> {
     try {
-      const res = await fetch(`/api/v1/tournaments/${encodeURIComponent(id)}/register`, {
+      const res = await fetch(resolveApiUrl(`/api/v1/tournaments/${encodeURIComponent(id)}/register`), {
         method: 'POST',
         headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
       });
       if (!res.ok) return false;
       const data = (await res.json()) as { account: OnlineAccount };
@@ -620,7 +860,7 @@ class RtiqaOnlineClient {
     }[];
   } | null> {
     try {
-      const res = await fetch(`/api/v1/tournaments/${encodeURIComponent(id)}/standings`);
+      const res = await fetch(resolveApiUrl(`/api/v1/tournaments/${encodeURIComponent(id)}/standings`));
       if (!res.ok) return null;
       return (await res.json()) as {
         tournamentId: string;
@@ -644,7 +884,7 @@ class RtiqaOnlineClient {
 
   public async fetchPublicRooms(): Promise<{ rooms: MultiplayerRoomInfo[]; presets: Record<string, PresetMessage> }> {
     try {
-      const res = await fetch('/api/v1/rooms');
+      const res = await fetch(resolveApiUrl('/api/v1/rooms'));
       return res.ok ? await res.json() : { rooms: [], presets: {} };
     } catch {
       return { rooms: [], presets: {} };
@@ -653,7 +893,7 @@ class RtiqaOnlineClient {
 
   public async fetchDailyEvents(): Promise<DailyEventInfo[]> {
     try {
-      const res = await fetch('/api/v1/events/daily');
+      const res = await fetch(resolveApiUrl('/api/v1/events/daily'));
       const data = res.ok ? ((await res.json()) as { events: DailyEventInfo[] }) : null;
       return data?.events ?? [];
     } catch {
@@ -663,7 +903,7 @@ class RtiqaOnlineClient {
 
   public async fetchFriends(): Promise<FriendInfo[]> {
     try {
-      const res = await fetch('/api/v1/friends', { headers: this.getHeaders() });
+      const res = await fetch(resolveApiUrl('/api/v1/friends'), { headers: this.getHeaders(), credentials: API_CREDENTIALS });
       const data = res.ok ? ((await res.json()) as { friends: FriendInfo[] }) : null;
       return data?.friends ?? [];
     } catch {
@@ -673,9 +913,10 @@ class RtiqaOnlineClient {
 
   public async addFriend(friendId: string): Promise<boolean> {
     try {
-      const res = await fetch('/api/v1/friends', {
+      const res = await fetch(resolveApiUrl('/api/v1/friends/request'), {
         method: 'POST',
         headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
         body: JSON.stringify({ friendId }),
       });
       return res.ok;
@@ -684,9 +925,313 @@ class RtiqaOnlineClient {
     }
   }
 
+  public async fetchSocialState(): Promise<{
+    friends: FriendInfo[];
+    incomingRequests: { id: string; displayName: string; countryCode: string; rating: number }[];
+    outgoingRequests: string[];
+    blockedIds: string[];
+  }> {
+    try {
+      const res = await fetch(resolveApiUrl('/api/v1/friends'), { headers: this.getHeaders(), credentials: API_CREDENTIALS });
+      if (!res.ok) return { friends: [], incomingRequests: [], outgoingRequests: [], blockedIds: [] };
+      const data = (await res.json()) as {
+        friends?: FriendInfo[];
+        incomingRequests?: { id: string; displayName: string; countryCode: string; rating: number }[];
+        outgoingRequests?: string[];
+        blockedIds?: string[];
+      };
+      return {
+        friends: data.friends ?? [],
+        incomingRequests: data.incomingRequests ?? [],
+        outgoingRequests: data.outgoingRequests ?? [],
+        blockedIds: data.blockedIds ?? [],
+      };
+    } catch {
+      return { friends: [], incomingRequests: [], outgoingRequests: [], blockedIds: [] };
+    }
+  }
+
+  public async acceptFriendRequest(requesterId: string): Promise<boolean> {
+    try {
+      const res = await fetch(resolveApiUrl('/api/v1/friends/accept'), {
+        method: 'POST',
+        headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
+        body: JSON.stringify({ requesterId }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  public async declineFriendRequest(requesterId: string): Promise<boolean> {
+    try {
+      const res = await fetch(resolveApiUrl('/api/v1/friends/decline'), {
+        method: 'POST',
+        headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
+        body: JSON.stringify({ requesterId }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  public async removeFriend(friendId: string): Promise<boolean> {
+    try {
+      const res = await fetch(resolveApiUrl(`/api/v1/friends/${encodeURIComponent(friendId)}`), {
+        method: 'DELETE',
+        headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  public async blockExplorer(targetId: string): Promise<boolean> {
+    try {
+      const res = await fetch(resolveApiUrl('/api/v1/friends/block'), {
+        method: 'POST',
+        headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
+        body: JSON.stringify({ targetId }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  public async unblockExplorer(targetId: string): Promise<boolean> {
+    try {
+      const res = await fetch(resolveApiUrl(`/api/v1/friends/block/${encodeURIComponent(targetId)}`), {
+        method: 'DELETE',
+        headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  public async submitSafetyReport(payload: {
+    targetId?: string;
+    roomCode?: string;
+    category: 'harassment' | 'inappropriate_name' | 'cheating' | 'privacy' | 'unsafe_behavior' | 'other';
+    reason: string;
+  }): Promise<{ ok: boolean; reportId?: string; autoFlagged?: boolean; error?: string }> {
+    try {
+      const res = await fetch(resolveApiUrl('/api/v1/safety/report'), {
+        method: 'POST',
+        headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json()) as { ok?: boolean; reportId?: string; autoFlagged?: boolean; error?: string };
+      return res.ok ? { ok: true, reportId: data.reportId, autoFlagged: data.autoFlagged } : { ok: false, error: data.error };
+    } catch {
+      return { ok: false, error: 'network_error' };
+    }
+  }
+
+  public async fetchMyReports(): Promise<Array<{ id: string; category: string; status: string; createdAt: number }>> {
+    try {
+      const res = await fetch(resolveApiUrl('/api/v1/safety/reports/mine'), {
+        headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
+      });
+      if (!res.ok) return [];
+      const data = (await res.json()) as { reports?: Array<{ id: string; category: string; status: string; createdAt: number }> };
+      return data.reports ?? [];
+    } catch {
+      return [];
+    }
+  }
+
+  public async fetchDailyStatus(): Promise<DailyEventInfo[]> {
+    try {
+      const res = await fetch(resolveApiUrl('/api/v1/events/daily/status'), {
+        headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
+      });
+      if (!res.ok) return this.fetchDailyEvents();
+      const data = (await res.json()) as { events?: DailyEventInfo[] };
+      return data.events ?? [];
+    } catch {
+      return [];
+    }
+  }
+
+  public async claimDailyEvent(eventId: string): Promise<{ ok: boolean; error?: string; rewardXp?: number; rewardRating?: number }> {
+    try {
+      const res = await fetch(resolveApiUrl(`/api/v1/events/daily/${encodeURIComponent(eventId)}/claim`), {
+        method: 'POST',
+        headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string; rewardXp?: number; rewardRating?: number; account?: OnlineAccount };
+      if (res.ok && data.account) {
+        this.account = data.account;
+      }
+      return res.ok ? { ok: true, rewardXp: data.rewardXp, rewardRating: data.rewardRating } : { ok: false, error: data.error };
+    } catch {
+      return { ok: false, error: 'network_error' };
+    }
+  }
+
+  public async registerPermanentAccount(payload: {
+    handle: string;
+    password: string;
+    displayName?: string;
+    ageBracket?: 'child' | 'teen' | 'adult';
+  }): Promise<{ ok: boolean; error?: string; recoveryCode?: string; account?: OnlineAccount }> {
+    try {
+      const res = await fetch(resolveApiUrl('/api/v1/auth/register'), {
+        method: 'POST',
+        headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json()) as { ok?: boolean; token?: string; recoveryCode?: string; error?: string; account?: OnlineAccount };
+      if (!res.ok) return { ok: false, error: data.error };
+      if (data.token) this.persistToken(data.token);
+      if (data.account) {
+        this.account = data.account;
+        this.lastSessionVerifiedAt = Date.now();
+        this.ws?.close();
+        this.ws = null;
+        this.connectWs();
+      }
+      return { ok: true, recoveryCode: data.recoveryCode, account: data.account };
+    } catch {
+      return { ok: false, error: 'network_error' };
+    }
+  }
+
+  public async recoverPermanentAccount(payload: {
+    handle: string;
+    recoveryCode: string;
+    newPassword: string;
+  }): Promise<{ ok: boolean; error?: string; recoveryCode?: string; account?: OnlineAccount }> {
+    try {
+      const res = await fetch(resolveApiUrl('/api/v1/auth/recover'), {
+        method: 'POST',
+        headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json()) as { ok?: boolean; token?: string; recoveryCode?: string; error?: string; account?: OnlineAccount };
+      if (!res.ok) return { ok: false, error: data.error };
+      if (data.token) this.persistToken(data.token);
+      if (data.account) {
+        this.account = data.account;
+        this.lastSessionVerifiedAt = Date.now();
+        this.ws?.close();
+        this.ws = null;
+        this.connectWs();
+      }
+      return { ok: true, recoveryCode: data.recoveryCode, account: data.account };
+    } catch {
+      return { ok: false, error: 'network_error' };
+    }
+  }
+
+  public async regenerateRecoveryCode(currentPassword: string): Promise<{ ok: boolean; recoveryCode?: string; error?: string }> {
+    try {
+      const res = await fetch(resolveApiUrl('/api/v1/auth/recovery-code/regenerate'), {
+        method: 'POST',
+        headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
+        body: JSON.stringify({ currentPassword }),
+      });
+      const data = (await res.json()) as { ok?: boolean; recoveryCode?: string; error?: string };
+      return res.ok ? { ok: true, recoveryCode: data.recoveryCode } : { ok: false, error: data.error };
+    } catch {
+      return { ok: false, error: 'network_error' };
+    }
+  }
+
+  public async submitSafetyAppeal(reason: string): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const res = await fetch(resolveApiUrl('/api/v1/safety/appeals'), {
+        method: 'POST',
+        headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
+        body: JSON.stringify({ reason }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      return res.ok ? { ok: true } : { ok: false, error: data.error };
+    } catch {
+      return { ok: false, error: 'network_error' };
+    }
+  }
+
+  public async fetchMyAppeals(): Promise<Array<{ id: string; reason: string; status: string; createdAt: number }>> {
+    try {
+      const res = await fetch(resolveApiUrl('/api/v1/safety/appeals/mine'), {
+        headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
+      });
+      if (!res.ok) return [];
+      const data = (await res.json()) as { appeals?: Array<{ id: string; reason: string; status: string; createdAt: number }> };
+      return data.appeals ?? [];
+    } catch {
+      return [];
+    }
+  }
+
+  public async loginPermanentAccount(handle: string, password: string): Promise<{ ok: boolean; error?: string; account?: OnlineAccount }> {
+    try {
+      const res = await fetch(resolveApiUrl('/api/v1/auth/login'), {
+        method: 'POST',
+        headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
+        body: JSON.stringify({ handle, password }),
+      });
+      const data = (await res.json()) as { ok?: boolean; token?: string; error?: string; account?: OnlineAccount };
+      if (!res.ok) return { ok: false, error: data.error };
+      if (data.token) this.persistToken(data.token);
+      if (data.account) {
+        this.account = data.account;
+        this.lastSessionVerifiedAt = Date.now();
+        this.ws?.close();
+        this.ws = null;
+        this.connectWs();
+      }
+      return { ok: true, account: data.account };
+    } catch {
+      return { ok: false, error: 'network_error' };
+    }
+  }
+
+  public async logout(): Promise<void> {
+    try {
+      await fetch(resolveApiUrl('/api/v1/auth/logout'), {
+        method: 'POST',
+        headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
+      });
+    } catch {
+      // Clear local session regardless
+    } finally {
+      this.persistToken(null);
+      this.account = null;
+      this.room = null;
+      this.remotePlayers.clear();
+      this.ws?.close();
+      this.ws = null;
+      this.callbacks.onStatus?.(false);
+    }
+  }
+
   public async fetchClubs(): Promise<ClubInfo[]> {
     try {
-      const res = await fetch('/api/v1/clubs');
+      const res = await fetch(resolveApiUrl('/api/v1/clubs'));
       const data = res.ok ? ((await res.json()) as { clubs: ClubInfo[] }) : null;
       return data?.clubs ?? [];
     } catch {
@@ -696,9 +1241,10 @@ class RtiqaOnlineClient {
 
   public async createClub(name: string, tag: string, description: string): Promise<boolean> {
     try {
-      const res = await fetch('/api/v1/clubs', {
+      const res = await fetch(resolveApiUrl('/api/v1/clubs'), {
         method: 'POST',
         headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
         body: JSON.stringify({ name, tag, description }),
       });
       if (!res.ok) return false;
@@ -712,9 +1258,10 @@ class RtiqaOnlineClient {
 
   public async joinClub(clubId: string): Promise<boolean> {
     try {
-      const res = await fetch(`/api/v1/clubs/${encodeURIComponent(clubId)}/join`, {
+      const res = await fetch(resolveApiUrl(`/api/v1/clubs/${encodeURIComponent(clubId)}/join`), {
         method: 'POST',
         headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
       });
       if (!res.ok) return false;
       const data = (await res.json()) as { account: OnlineAccount };
@@ -735,9 +1282,10 @@ class RtiqaOnlineClient {
   }): Promise<{ ok: boolean; verifiedXp?: number; ratingDelta?: number }> {
     try {
       const idempotencyKey = `match-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-      const res = await fetch('/api/v1/games/records/sync', {
+      const res = await fetch(resolveApiUrl('/api/v1/games/records/sync'), {
         method: 'POST',
         headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
         body: JSON.stringify({ ...payload, idempotencyKey }),
       });
       if (!res.ok) return { ok: false };
@@ -751,7 +1299,7 @@ class RtiqaOnlineClient {
 
   public async fetchLiveWorldStatus(): Promise<LiveWorldStatus | null> {
     try {
-      const res = await fetch('/api/v1/world/live-feed');
+      const res = await fetch(resolveApiUrl('/api/v1/world/live-feed'));
       return res.ok ? ((await res.json()) as LiveWorldStatus) : null;
     } catch {
       return null;
@@ -767,11 +1315,12 @@ class RtiqaOnlineClient {
     announcementAr?: string;
     announcementEn?: string;
   }): Promise<OnlineAccount | null> {
-    if (!this.token) return null;
+    if (!this.token && !this.account) return null;
     try {
-      const res = await fetch('/api/v1/profile/sync', {
+      const res = await fetch(resolveApiUrl('/api/v1/profile/sync'), {
         method: 'POST',
         headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
         body: JSON.stringify(payload),
       });
       if (!res.ok) return null;
@@ -800,7 +1349,7 @@ class RtiqaOnlineClient {
     }[]
   > {
     try {
-      const res = await fetch('/api/v1/world/global-events', { headers: this.getHeaders() });
+      const res = await fetch(resolveApiUrl('/api/v1/world/global-events'), { headers: this.getHeaders(), credentials: API_CREDENTIALS });
       if (!res.ok) return [];
       const data = (await res.json()) as {
         events?: {
@@ -825,11 +1374,12 @@ class RtiqaOnlineClient {
   }
 
   public async contributeGlobalEvent(eventId: string, points: number): Promise<boolean> {
-    if (!this.token) return false;
+    if (!this.token && !this.account) return false;
     try {
-      const res = await fetch('/api/v1/world/global-events/contribute', {
+      const res = await fetch(resolveApiUrl('/api/v1/world/global-events/contribute'), {
         method: 'POST',
         headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
         body: JSON.stringify({ eventId, points }),
       });
       return res.ok;
@@ -858,7 +1408,7 @@ class RtiqaOnlineClient {
     }[]
   > {
     try {
-      const res = await fetch('/api/v1/world/incidents', { headers: this.getHeaders() });
+      const res = await fetch(resolveApiUrl('/api/v1/world/incidents'), { headers: this.getHeaders(), credentials: API_CREDENTIALS });
       if (!res.ok) return [];
       const data = (await res.json()) as { incidents?: never[] };
       return Array.isArray(data.incidents) ? data.incidents : [];
@@ -868,11 +1418,12 @@ class RtiqaOnlineClient {
   }
 
   public async contributeCityIncident(incidentId: string, solutionId: string): Promise<boolean> {
-    if (!this.token) return false;
+    if (!this.token && !this.account) return false;
     try {
-      const res = await fetch('/api/v1/world/incidents/contribute', {
+      const res = await fetch(resolveApiUrl('/api/v1/world/incidents/contribute'), {
         method: 'POST',
         headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
         body: JSON.stringify({ incidentId, solutionId }),
       });
       return res.ok;
@@ -883,7 +1434,7 @@ class RtiqaOnlineClient {
 
   public async fetchArenaRobots(): Promise<ArenaRobotSnapshot[]> {
     try {
-      const res = await fetch('/api/v1/robots/arena');
+      const res = await fetch(resolveApiUrl('/api/v1/robots/arena'));
       if (!res.ok) return [];
       const data = (await res.json()) as { robots?: ArenaRobotSnapshot[] };
       return Array.isArray(data.robots) ? data.robots : [];
@@ -901,11 +1452,12 @@ class RtiqaOnlineClient {
     behavior: RobotBehaviorId;
     policy: RobotPolicy;
   }): Promise<ArenaRobotSnapshot | null> {
-    if (!this.token) return null;
+    if (!this.token && !this.account) return null;
     try {
-      const res = await fetch('/api/v1/robots/publish', {
+      const res = await fetch(resolveApiUrl('/api/v1/robots/publish'), {
         method: 'POST',
         headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
         body: JSON.stringify(payload),
       });
       if (!res.ok) return null;
@@ -920,11 +1472,12 @@ class RtiqaOnlineClient {
     opponentId: string,
     myBot: { int: number; agi: number; coop: number; behavior: RobotBehaviorId; policy: RobotPolicy },
   ): Promise<{ opponentName: string; newRating: number; result: ArenaMatchResult } | null> {
-    if (!this.token) return null;
+    if (!this.token && !this.account) return null;
     try {
-      const res = await fetch('/api/v1/robots/challenge', {
+      const res = await fetch(resolveApiUrl('/api/v1/robots/challenge'), {
         method: 'POST',
         headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
         body: JSON.stringify({ opponentId, myBot }),
       });
       if (!res.ok) return null;
@@ -963,11 +1516,12 @@ class RtiqaOnlineClient {
     };
     temporaryLoot?: { itemId: string; labelAr: string; labelEn: string; temporary: true; grantsMastery: false }[];
   }> {
-    if (!this.token) return { ok: false, error: 'offline' };
+    if (!this.token && !this.account) return { ok: false, error: 'offline' };
     try {
-      const res = await fetch('/api/v1/duels/scientific-exchange', {
+      const res = await fetch(resolveApiUrl('/api/v1/duels/scientific-exchange'), {
         method: 'POST',
         headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
         body: JSON.stringify(payload),
       });
       const data = await res.json();
@@ -999,11 +1553,12 @@ class RtiqaOnlineClient {
     };
     payload?: Record<string, unknown>;
   }> {
-    if (!this.token) return { ok: false, error: 'offline' };
+    if (!this.token && !this.account) return { ok: false, error: 'offline' };
     try {
-      const res = await fetch('/api/v1/learning/challenge', {
+      const res = await fetch(resolveApiUrl('/api/v1/learning/challenge'), {
         method: 'POST',
         headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
         body: JSON.stringify(payload),
       });
       const data = await res.json();
@@ -1039,11 +1594,12 @@ class RtiqaOnlineClient {
     educationState?: EducationProgressState;
     account?: OnlineAccount;
   }> {
-    if (!this.token) return { ok: false, error: 'offline' };
+    if (!this.token && !this.account) return { ok: false, error: 'offline' };
     try {
-      const res = await fetch('/api/v1/learning/verify', {
+      const res = await fetch(resolveApiUrl('/api/v1/learning/verify'), {
         method: 'POST',
         headers: this.getHeaders(),
+        credentials: API_CREDENTIALS,
         body: JSON.stringify(payload),
       });
       const data = await res.json();
@@ -1051,15 +1607,6 @@ class RtiqaOnlineClient {
       return data;
     } catch {
       return { ok: false, error: 'network' };
-    }
-  }
-
-  public async submitSafetyReport(): Promise<boolean> {
-    try {
-      const res = await fetch('/api/v1/safety/report', { method: 'POST' });
-      return res.ok;
-    } catch {
-      return false;
     }
   }
 }

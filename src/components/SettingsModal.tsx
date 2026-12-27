@@ -89,6 +89,9 @@ export function SettingsModal({
   return (
     <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#060f14]/82 p-3">
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={arabic ? 'الإعدادات والأداء والتحكم' : 'Settings, Graphics & Touch'}
         dir={arabic ? 'rtl' : 'ltr'}
         className="rtiqa-scroll max-h-[90vh] w-full max-w-[520px] overflow-y-auto rounded-xl border border-teal-400/30 bg-[#0e1f27] p-4 shadow-2xl sm:p-5"
       >
@@ -99,6 +102,7 @@ export function SettingsModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label={arabic ? 'إغلاق الإعدادات' : 'Close Settings'}
             className="cursor-pointer rounded bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-100 hover:bg-slate-700"
           >
             {arabic ? 'إغلاق' : 'Close'}

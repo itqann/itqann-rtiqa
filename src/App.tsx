@@ -229,6 +229,8 @@ export default function App() {
   const prevDuelsWonRef = useRef(0);
   const lastJourneyToastKeyRef = useRef('');
   const deployInventionRef = useRef<() => void>(() => {});
+  const rigSyncAtRef = useRef<number>(0);
+  const resolvedIncidentsRef = useRef<Set<string>>(new Set());
   const browserOnline = useOnlineStatus();
   const profileSyncTimerRef = useRef<number | null>(null);
 
@@ -403,6 +405,9 @@ export default function App() {
     const match = new MatchEngine(profileRef.current.appearance, {
       onMatchEnd: handleMatchEnd,
     });
+    match.setOnServerLootPickup((lootId) => {
+      onlineClient.requestLootPickup(lootId);
+    });
     match.setWeatherMode(profileRef.current.weatherMode);
     match.syncKnowledgeProfile(
       profileRef.current.knowledgeNodes,
@@ -469,6 +474,8 @@ export default function App() {
               heading: snap.player.heading,
               resonance: snap.player.resonance,
               status: snap.player.status,
+              vehicleId: snap.player.inVehicleId,
+              crouching: snap.player.crouching,
             });
           }
         },
@@ -533,6 +540,13 @@ export default function App() {
             }
             refreshSnap();
           }
+        },
+        onPropToggled: (propId, open) => {
+          onlineClient.sendPropToggle(propId, open);
+        },
+        onVehicleBoardRequest: (vehicleId) => {
+          if (vehicleId) onlineClient.requestBoardVehicle(vehicleId);
+          else onlineClient.requestExitVehicle();
         },
       },
       profileRef.current.graphics,
@@ -870,7 +884,10 @@ export default function App() {
   useEffect(() => {
     onlineClient.setCallbacks({
       onStatus: (connected) => setWsConnected(connected),
-      onRoom: (room) => setActiveRoom(room ? { ...room } : null),
+      onRoom: (room) => {
+        setActiveRoom(room ? { ...room } : null);
+        if (!room) worldRef.current?.resetServerWorldControl();
+      },
       onRemotePlayers: (players) => worldRef.current?.setRemotePlayers(players),
       onMatchStarted: (room) => {
         setMatchmakingQueued(false);
@@ -928,26 +945,152 @@ export default function App() {
       onRemoteAbilityFx: (fx) => {
         matchRef.current?.spawnRemoteAbilityFx(fx);
       },
+      onServerLootSync: (loot) => {
+        matchRef.current?.syncServerLoot(loot);
+        worldRef.current?.syncLoot();
+      },
+      onLootOpened: (ev) => {
+        matchRef.current?.markServerLootOpened(ev.lootId);
+        worldRef.current?.syncLoot();
+      },
       onPresetChat: (msg) => {
         const text = lang === 'ar' ? msg.textAr : msg.textEn;
         if (msg.fromId) worldRef.current?.showRemoteSpeechBubble(msg.fromId, text);
         setRemoteToast(`${msg.fromName}: ${text}`);
         window.setTimeout(() => setRemoteToast(null), 3200);
       },
+      onEnvironmentSync: ({ weather, timeOfDay }) => {
+        worldRef.current?.setServerEnvironment(weather, timeOfDay);
+      },
+      onVehiclesSync: ({ vehicles, skyTrain }) => {
+        worldRef.current?.setServerVehicles(vehicles, skyTrain, onlineClient.getAccount()?.id);
+      },
+      onPropState: ({ propId, open }) => {
+        worldRef.current?.applyRemotePropState(propId, open);
+      },
+      onAllPropsSync: (props) => {
+        for (const [propId, open] of Object.entries(props)) {
+          worldRef.current?.applyRemotePropState(propId, open);
+        }
+      },
+      onRigState: ({ rigId, value, calibrated, byId }) => {
+        if (byId && byId === onlineClient.getAccount()?.id) return;
+        worldRef.current?.updateInWorldRig(rigId, value);
+        if (calibrated) {
+          setCalibratedRigIds((prev) => {
+            if (prev.includes(rigId)) return prev;
+            const next = [...prev, rigId];
+            matchRef.current?.syncCalibratedRigs(next);
+            return next;
+          });
+        }
+      },
+      onWorldIncidentUpdate: (inc) => {
+        if (inc.completed) {
+          resolvedIncidentsRef.current.add(inc.id);
+          worldRef.current?.syncCityIncidentVisuals(Array.from(resolvedIncidentsRef.current));
+        }
+        window.dispatchEvent(new CustomEvent('rtiqa:world-incident', { detail: inc }));
+      },
+      onWorldEventUpdate: (ev) => {
+        window.dispatchEvent(new CustomEvent('rtiqa:world-event', { detail: ev }));
+      },
+      onNpcEffect: (ev) => {
+        matchRef.current?.applyNpcSharedBuff(ev.shield, ev.focus);
+        if (ev.byId !== onlineClient.getAccount()?.id) {
+          setRemoteToast(
+            lang === 'ar'
+              ? '✨ تم تفعيل بركة علمية جماعية من المرشد (+درع وتركيز)!'
+              : '✨ Shared mentor blessing activated (+Shield & Focus)!',
+          );
+          window.setTimeout(() => setRemoteToast(null), 2600);
+        }
+      },
+      onError: (err) => {
+        const msgMap: Record<string, [string, string]> = {
+          vehicle_full: ['المركبة ممتلئة بالكامل حاليًا!', 'This vehicle is currently full!'],
+          too_far: ['اقترب أكثر للتفاعل.', 'Move closer to interact.'],
+          npc_cooldown: ['المرشد يستعيد طاقته قليلًا — انتظر بضع ثوانٍ.', 'Mentor is recharging — wait a few seconds.'],
+          account_muted: ['حسابك مكتوم مؤقتًا.', 'Your account is temporarily muted.'],
+          room_full: ['الغرفة ممتلئة.', 'Room is full.'],
+        };
+        const pair = msgMap[err];
+        if (pair) {
+          setRemoteToast(lang === 'ar' ? pair[0] : pair[1]);
+          window.setTimeout(() => setRemoteToast(null), 2800);
+        }
+      },
     });
     onlineClient.ensureSession().then((acc) => {
       if (acc) {
         setOnlineAccount({ ...acc });
         const srv = acc.profileState;
-        if (srv && srv.practiceXp > profileRef.current.practiceXp) {
-          persistProfile((prev) => ({
-            ...prev,
-            practiceXp: Math.max(prev.practiceXp, srv.practiceXp),
-            coins: Math.max(prev.coins, srv.coins),
-            gems: Math.max(prev.gems, srv.gems),
-            appearance: { ...prev.appearance, ...(srv.appearance as Partial<ExplorerAppearance>) },
-            homeState: { ...prev.homeState, ...(srv.homeState as Partial<PlayerProfile['homeState']>) },
-          }));
+        const edu = srv?.educationState;
+        if (edu) {
+          if (Array.isArray(edu.completedRigs) && edu.completedRigs.length > 0) {
+            setCalibratedRigIds((prev) => {
+              const merged = Array.from(new Set([...prev, ...edu.completedRigs]));
+              matchRef.current?.syncCalibratedRigs(merged);
+              try {
+                window.localStorage.setItem('rtiqa_calibrated_rigs_v1', JSON.stringify(merged));
+              } catch {
+                // ignore storage errors
+              }
+              return merged;
+            });
+          }
+          if (edu.grandAdventureProgress) {
+            setGrandAdventureProgress((prev) => {
+              const merged: GrandAdventureProgressState = {
+                completedStageKeys: Array.from(
+                  new Set([...prev.completedStageKeys, ...(edu.grandAdventureProgress.completedStageKeys ?? [])]),
+                ),
+                completedAdventureIds: Array.from(
+                  new Set([...prev.completedAdventureIds, ...(edu.grandAdventureProgress.completedAdventureIds ?? [])]),
+                ),
+                discoveredSecrets: Array.from(
+                  new Set([...prev.discoveredSecrets, ...(edu.grandAdventureProgress.discoveredSecrets ?? [])]),
+                ),
+                unlockedHiddenLabs: Array.from(
+                  new Set([...prev.unlockedHiddenLabs, ...(edu.grandAdventureProgress.unlockedHiddenLabs ?? [])]),
+                ),
+              };
+              try {
+                window.localStorage.setItem('rtiqa_grand_adventures_v1', JSON.stringify(merged));
+              } catch {
+                // ignore storage errors
+              }
+              return merged;
+            });
+          }
+        }
+        if (srv || edu) {
+          persistProfile((prev) => {
+            const nextKnowledge = { ...prev.knowledgeNodes };
+            if (edu?.knowledgeNodeIds) {
+              for (const nid of edu.knowledgeNodeIds) {
+                if (!nextKnowledge[nid]) {
+                  nextKnowledge[nid] = {
+                    completedAt: edu.updatedAt || Date.now(),
+                    bestAccuracy: 1,
+                    experimentsDone: 1,
+                    appliedInCombat: 0,
+                  };
+                }
+              }
+            }
+            const nextRareTools = Array.from(new Set([...(prev.rareTools ?? []), ...(edu?.rareTools ?? [])]));
+            return {
+              ...prev,
+              practiceXp: srv ? Math.max(prev.practiceXp, srv.practiceXp) : prev.practiceXp,
+              coins: srv ? Math.max(prev.coins, srv.coins) : prev.coins,
+              gems: srv ? Math.max(prev.gems, srv.gems) : prev.gems,
+              appearance: srv ? { ...prev.appearance, ...(srv.appearance as Partial<ExplorerAppearance>) } : prev.appearance,
+              homeState: srv ? { ...prev.homeState, ...(srv.homeState as Partial<PlayerProfile['homeState']>) } : prev.homeState,
+              knowledgeNodes: nextKnowledge,
+              rareTools: nextRareTools,
+            };
+          });
         }
       }
     });
@@ -957,6 +1100,7 @@ export default function App() {
     const m = matchRef.current;
     const w = worldRef.current;
     if (!m || !w) return;
+    w.resetServerWorldControl();
     m.setupMatch(selectedMode, profileRef.current.appearance, 'lobby', selectedMap);
     w.rebuildMatchEntities();
     setPanel('none');
@@ -1170,6 +1314,11 @@ export default function App() {
     (rigId: string, rawVal: number) => {
       const nextState = worldRef.current?.updateInWorldRig(rigId, rawVal);
       if (!nextState) return;
+      const now = performance.now();
+      if (nextState.calibrated || now - rigSyncAtRef.current > 120) {
+        rigSyncAtRef.current = now;
+        onlineClient.sendRigState(rigId, rawVal, nextState.calibrated);
+      }
       const near = worldRef.current?.getNearbyInWorldRig(24);
       if (near && near.def.id === rigId) {
         setNearbyRig(near);
@@ -1393,6 +1542,7 @@ export default function App() {
       const npc = npcId ? WORLD_NPCS.find((n) => n.id === npcId) : undefined;
       if (!m || !npc) return;
       if (won) {
+        onlineClient.sendNpcInteract(npc.id);
         persistProfile((prev) => {
           const res = completeWorldQuest(prev, npc.questId, 60, 45);
           m.syncHomeProgress(

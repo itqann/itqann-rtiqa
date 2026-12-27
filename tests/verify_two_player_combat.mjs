@@ -4,8 +4,8 @@
  */
 import WebSocket from 'ws';
 
-const BASE_HTTP = process.env.RTIQA_TEST_URL || 'http://localhost:3000';
-const BASE_WS = BASE_HTTP.replace(/^http/, 'ws') + '/ws';
+const BASE_HTTP = process.env.RTIQA_TEST_HTTP || process.env.RTIQA_TEST_URL || 'http://127.0.0.1:3000';
+const BASE_WS = process.env.RTIQA_TEST_WS || BASE_HTTP.replace(/^http/, 'ws') + '/ws';
 
 function assert(cond, msg) {
   if (!cond) throw new Error(`ASSERT_FAILED: ${msg}`);
@@ -117,7 +117,19 @@ function solvePublicDuelPrompt(duel) {
       }
     }
   }
-  if (kind === 'linguistics') return 0;
+  if (kind === 'linguistics') {
+    const knownAnswers = [
+      'al-Khwarizmi',
+      'Al-Jabr',
+      'Ibn al-Haytham',
+      'Ampere',
+      'Glass Prism',
+      'Neutral solution',
+    ];
+    const opts = Array.isArray(prompt.options) ? prompt.options : [];
+    const idx = opts.findIndex((o) => knownAnswers.some((ans) => String(o?.en || '').includes(ans)));
+    return idx >= 0 ? idx : 0;
+  }
   return Number(prompt.targetValue);
 }
 
@@ -255,6 +267,7 @@ function solvePublicDuelPrompt(duel) {
     });
     const exJson = await exRes.json();
     assert(exRes.ok && exJson.result?.won === true, 'exchange clash should win');
+    assert(exJson.serverAuthoritative === false && exJson.result?.masteryXpGain === 0, 'scientific exchange must stay practice-only');
     assert(exJson.temporaryLoot?.[0]?.grantsMastery === false, 'temp loot must never grant mastery');
     console.log(`PASS | 8. Scientific exchange & non-transferable temp loot verified (dmg=${exJson.result.shieldDamageToRival})`);
 

@@ -5,6 +5,7 @@ import {
   ArenaRobotSnapshot,
   CITY_INCIDENTS_SEED,
 } from '../src/core/advancedAiSystems';
+import { PostgresAdapter } from './postgresAdapter';
 
 export type AgeBracket = 'child' | 'teen' | 'adult';
 export type MatchMode = 'solo' | 'duo' | 'squad' | 'explore';
@@ -47,6 +48,15 @@ export interface ExplorerAccount {
   id: string;
   tokenHash: string;
   token?: string;
+  handle?: string;
+  passwordHash?: string;
+  recoveryCodeHash?: string;
+  isPermanent?: boolean;
+  moderationFlagged?: boolean;
+  chatMutedUntil?: number | null;
+  dailyXpDayKey?: string;
+  dailyContribXp?: number;
+  dailyRobotXp?: number;
   displayName: string;
   countryCode: string;
   ageBracket: AgeBracket;
@@ -59,11 +69,57 @@ export interface ExplorerAccount {
   rescues: number;
   clubId: string | null;
   friends: string[];
+  incomingFriendRequests?: string[];
+  outgoingFriendRequests?: string[];
+  blockedIds?: string[];
   registeredTournaments: string[];
   completedDailyIds: string[];
   profileState?: SyncedProfileSnapshot;
   createdAt: number;
   lastSeenAt: number;
+}
+
+export interface ExplorerSessionRecord {
+  tokenHash: string;
+  accountId: string;
+  deviceLabel?: string;
+  createdAt: number;
+  lastSeenAt: number;
+  expiresAt: number;
+  revokedAt?: number;
+}
+
+export type SafetyReportCategory =
+  | 'harassment'
+  | 'inappropriate_name'
+  | 'cheating'
+  | 'privacy'
+  | 'unsafe_behavior'
+  | 'other';
+
+export interface SafetyReportRecord {
+  id: string;
+  reporterId: string;
+  targetId: string | null;
+  roomCode: string | null;
+  category: SafetyReportCategory;
+  reason: string;
+  reporterIpHash?: string | null;
+  priority?: 'normal' | 'high';
+  status: 'open' | 'reviewing' | 'resolved' | 'dismissed';
+  createdAt: number;
+  reviewedAt: number | null;
+  moderatorNote: string;
+}
+
+export interface SafetyAppealRecord {
+  id: string;
+  accountId: string;
+  reason: string;
+  status: 'open' | 'upheld' | 'overturned';
+  moderatorNote: string;
+  createdAt: number;
+  reviewedAt: number | null;
 }
 
 export interface MatchHistoryRecord {
@@ -106,6 +162,9 @@ export interface TournamentRecord {
   maxParticipants: number;
   participants: string[];
   status: 'open' | 'active' | 'completed';
+  ageCohort?: 'child' | 'teen_adult' | 'all';
+  completedAt?: number | null;
+  winners?: { rank: number; id: string; displayName: string; bonusXp: number }[];
 }
 
 export interface GlobalEventRecord {
@@ -149,22 +208,82 @@ export interface PersistedStore {
   matchRecords: MatchHistoryRecord[];
   processedSyncKeys: string[];
   processedLearningChallengeIds: string[];
+  processedSyncKeyMap?: Record<string, number>;
+  processedChallengeMap?: Record<string, number>;
   antiCheatEvents: { type: string; accountId: string; detail: string; at: number }[];
   worldFeed: WorldFeedEntry[];
   globalEvents: GlobalEventRecord[];
   cityIncidents: CityIncidentRecord[];
   arenaRobots: ArenaRobotSnapshot[];
+  sessions: Record<string, ExplorerSessionRecord>;
+  safetyReports: SafetyReportRecord[];
+  safetyAppeals?: SafetyAppealRecord[];
   reportsCount: number;
 }
+
+export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 const DATA_DIR = process.env.RTIQA_DATA_DIR
   ? path.resolve(process.env.RTIQA_DATA_DIR)
   : path.resolve(process.cwd(), '.data');
-const STORE_PATH = path.join(DATA_DIR, 'rtiqa-store.json');
-const BACKUP_PATH = path.join(DATA_DIR, 'rtiqa-store.backup.json');
 
 export function hashToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+export function normalizeHandle(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_]/g, '')
+    .slice(0, 24);
+}
+
+export function hashPassword(plain: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(plain, salt, 64).toString('hex');
+  return `scrypt:${salt}:${derived}`;
+}
+
+export function verifyPassword(plain: string, stored: string | undefined): boolean {
+  if (!plain || !stored || typeof stored !== 'string') return false;
+  const parts = stored.split(':');
+  if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
+  const [, salt, hex] = parts;
+  if (!salt || !hex || hex.length !== 128) return false;
+  try {
+    const derived = crypto.scryptSync(plain, salt, 64);
+    const expected = Buffer.from(hex, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export function generateRecoveryCode(): string {
+  const chunk = (len: number) => {
+    let s = '';
+    for (let i = 0; i < len; i++) {
+      s += RECOVERY_ALPHABET[crypto.randomInt(0, RECOVERY_ALPHABET.length)];
+    }
+    return s;
+  };
+  return `RTQ-${chunk(4)}-${chunk(4)}-${chunk(4)}`;
+}
+
+export function normalizeRecoveryCode(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24);
+}
+
+const IP_ABUSE_SALT = process.env.RTIQA_SIGNING_SECRET || crypto.randomBytes(16).toString('hex');
+
+export function hashIpForAbuse(ip: string): string {
+  return crypto.createHash('sha256').update(`${IP_ABUSE_SALT}:${ip || 'unknown'}`).digest('hex');
 }
 
 export function createInitialStore(): PersistedStore {
@@ -239,6 +358,8 @@ export function createInitialStore(): PersistedStore {
     matchRecords: [],
     processedSyncKeys: [],
     processedLearningChallengeIds: [],
+    processedSyncKeyMap: {},
+    processedChallengeMap: {},
     antiCheatEvents: [],
     worldFeed: [],
     globalEvents: [
@@ -334,23 +455,101 @@ export function createInitialStore(): PersistedStore {
         isSeed: true,
       },
     ],
+    sessions: {},
+    safetyReports: [],
+    safetyAppeals: [],
     reportsCount: 0,
   };
 }
 
 export class PersistenceManager {
   public readonly store: PersistedStore;
-  public readonly backendMode: 'local-atomic-json' | 'postgres-ready' | 'ktor-bridge-ready';
+  public backendMode: 'local-atomic-json' | 'postgres' | 'ktor-bridge';
+  public storageHealthy = true;
+  public recoveredFromBackup = false;
+  public corruptedQuarantinePath: string | null = null;
+  public lastFlushAt: number | null = null;
+  public saveErrors = 0;
+  public flushCount = 0;
+  private pgAdapter: PostgresAdapter | null = null;
+  private pgWriteChain: Promise<void> = Promise.resolve();
+  private pgDirty = false;
   private saveTimer: NodeJS.Timeout | null = null;
   private lastBackupAt = 0;
+  private readonly dataDir: string;
+  private readonly storePath: string;
+  private readonly backupPath: string;
 
-  constructor() {
-    this.backendMode = process.env.RTIQA_BACKEND_URL
-      ? 'ktor-bridge-ready'
-      : process.env.DATABASE_URL
-        ? 'postgres-ready'
-        : 'local-atomic-json';
+  constructor(dataDir?: string) {
+    this.dataDir = dataDir ? path.resolve(dataDir) : DATA_DIR;
+    this.storePath = path.join(this.dataDir, 'rtiqa-store.json');
+    this.backupPath = path.join(this.dataDir, 'rtiqa-store.backup.json');
+    // Report ONLY the verified active backend — switches to 'postgres' ONLY after a real DB ping succeeds!
+    this.backendMode = 'local-atomic-json';
     this.store = this.loadWithRecovery();
+  }
+
+  public async tryEnablePostgres(connectionString = process.env.DATABASE_URL || ''): Promise<boolean> {
+    if (!connectionString) return false;
+    const adapter = new PostgresAdapter();
+    const ok = await adapter.connectAndBootstrap(connectionString);
+    if (ok) {
+      this.pgAdapter = adapter;
+      this.backendMode = 'postgres';
+      try {
+        const remote = await adapter.loadSnapshot(this.store);
+        if (remote && Object.keys(remote.accounts).length > 0) {
+          this.store.accounts = remote.accounts;
+          this.store.sessions = remote.sessions;
+          this.store.clubs = Object.keys(remote.clubs).length > 0 ? remote.clubs : this.store.clubs;
+          if (remote.tournaments.length > 0) this.store.tournaments = remote.tournaments;
+          if (remote.matchRecords.length > 0) this.store.matchRecords = remote.matchRecords;
+          if (remote.safetyReports.length > 0) this.store.safetyReports = remote.safetyReports;
+          if (remote.safetyAppeals && remote.safetyAppeals.length > 0) this.store.safetyAppeals = remote.safetyAppeals;
+          if (remote.globalEvents.length > 0) this.store.globalEvents = remote.globalEvents;
+          if (remote.cityIncidents.length > 0) this.store.cityIncidents = remote.cityIncidents;
+          if (remote.arenaRobots.length > 0) this.store.arenaRobots = remote.arenaRobots;
+          if (remote.antiCheatEvents.length > 0) this.store.antiCheatEvents = remote.antiCheatEvents;
+          if (remote.worldFeed.length > 0) this.store.worldFeed = remote.worldFeed;
+          if (remote.processedSyncKeyMap) this.store.processedSyncKeyMap = remote.processedSyncKeyMap;
+          if (remote.processedChallengeMap) {
+            this.store.processedChallengeMap = remote.processedChallengeMap;
+            this.store.processedLearningChallengeIds = Object.keys(remote.processedChallengeMap);
+          }
+          this.hydrateLegacySessions(this.store);
+        }
+      } catch {
+        // Keep current in-memory store if initial hydration query fails
+        this.saveErrors += 1;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  public findAccountByHandle(handle: string): ExplorerAccount | null {
+    const clean = normalizeHandle(handle);
+    if (clean.length < 3) return null;
+    for (const acc of Object.values(this.store.accounts)) {
+      if (acc.handle && acc.handle.toLowerCase() === clean) return acc;
+    }
+    return null;
+  }
+
+  public async close(): Promise<void> {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    this.flushNow();
+    if (this.pgAdapter) {
+      await this.pgWriteChain.catch(() => {});
+      await this.pgAdapter.upsertSnapshotInTransaction(this.store).catch(() => {
+        this.saveErrors += 1;
+      });
+      await this.pgAdapter.close();
+      this.pgAdapter = null;
+    }
   }
 
   private tryReadJson(filePath: string): PersistedStore | null {
@@ -368,6 +567,14 @@ export class PersistenceManager {
         processedLearningChallengeIds: Array.isArray(parsed.processedLearningChallengeIds)
           ? parsed.processedLearningChallengeIds
           : [],
+        processedSyncKeyMap:
+          parsed.processedSyncKeyMap && typeof parsed.processedSyncKeyMap === 'object'
+            ? parsed.processedSyncKeyMap
+            : {},
+        processedChallengeMap:
+          parsed.processedChallengeMap && typeof parsed.processedChallengeMap === 'object'
+            ? parsed.processedChallengeMap
+            : {},
         worldFeed: Array.isArray(parsed.worldFeed) ? parsed.worldFeed : [],
         globalEvents:
           Array.isArray(parsed.globalEvents) && parsed.globalEvents.length > 0
@@ -381,18 +588,77 @@ export class PersistenceManager {
           Array.isArray(parsed.arenaRobots) && parsed.arenaRobots.length > 0
             ? parsed.arenaRobots
             : createInitialStore().arenaRobots,
+        sessions: parsed.sessions && typeof parsed.sessions === 'object' ? parsed.sessions : {},
+        safetyReports: Array.isArray(parsed.safetyReports) ? parsed.safetyReports : [],
+        safetyAppeals: Array.isArray(parsed.safetyAppeals) ? parsed.safetyAppeals : [],
       };
     } catch {
       return null;
     }
   }
 
+  private quarantineCorruptFile(filePath: string): void {
+    try {
+      if (!fs.existsSync(filePath)) return;
+      const dest = `${filePath}.corrupt.${Date.now()}`;
+      fs.copyFileSync(filePath, dest);
+      this.corruptedQuarantinePath = dest;
+    } catch {
+      // Best-effort forensic copy
+    }
+  }
+
   private loadWithRecovery(): PersistedStore {
-    const primary = this.tryReadJson(STORE_PATH);
-    if (primary) return primary;
-    const backup = this.tryReadJson(BACKUP_PATH);
-    if (backup) return backup;
+    const primaryExists = fs.existsSync(this.storePath);
+    const primary = this.tryReadJson(this.storePath);
+    if (primary) return this.hydrateLegacySessions(primary);
+
+    const backupExists = fs.existsSync(this.backupPath);
+    const backup = this.tryReadJson(this.backupPath);
+    if (backup) {
+      this.recoveredFromBackup = true;
+      if (primaryExists) this.quarantineCorruptFile(this.storePath);
+      return this.hydrateLegacySessions(backup);
+    }
+
+    // NEVER silently wipe/overwrite existing corrupt data files!
+    if (primaryExists || backupExists) {
+      this.storageHealthy = false;
+      if (primaryExists) this.quarantineCorruptFile(this.storePath);
+      if (backupExists) this.quarantineCorruptFile(this.backupPath);
+    }
     return createInitialStore();
+  }
+
+  private hydrateLegacySessions(store: PersistedStore): PersistedStore {
+    const now = Date.now();
+    if (!store.sessions) store.sessions = {};
+    if (!store.processedSyncKeyMap) store.processedSyncKeyMap = {};
+    if (!store.processedChallengeMap) store.processedChallengeMap = {};
+    // Hydrate legacy arrays into TTL maps so previously processed tokens stay blocked
+    for (const k of store.processedSyncKeys) {
+      if (!store.processedSyncKeyMap[k]) store.processedSyncKeyMap[k] = now + SESSION_TTL_MS;
+    }
+    for (const id of store.processedLearningChallengeIds) {
+      if (!store.processedChallengeMap[id]) store.processedChallengeMap[id] = now + SESSION_TTL_MS;
+    }
+    if (!Array.isArray(store.safetyReports)) store.safetyReports = [];
+    if (!Array.isArray(store.safetyAppeals)) store.safetyAppeals = [];
+    for (const acc of Object.values(store.accounts)) {
+      if (!Array.isArray(acc.incomingFriendRequests)) acc.incomingFriendRequests = [];
+      if (!Array.isArray(acc.outgoingFriendRequests)) acc.outgoingFriendRequests = [];
+      if (!Array.isArray(acc.blockedIds)) acc.blockedIds = [];
+      if (acc.tokenHash && !store.sessions[acc.tokenHash]) {
+        store.sessions[acc.tokenHash] = {
+          tokenHash: acc.tokenHash,
+          accountId: acc.id,
+          createdAt: acc.createdAt || now,
+          lastSeenAt: acc.lastSeenAt || now,
+          expiresAt: (acc.lastSeenAt || now) + SESSION_TTL_MS,
+        };
+      }
+    }
+    return store;
   }
 
   public scheduleSave(): void {
@@ -404,32 +670,148 @@ export class PersistenceManager {
   }
 
   public flushNow(): void {
+    // Refuse to overwrite quarantined corrupt primary/backup files until operator investigates!
+    if (!this.storageHealthy) {
+      this.saveErrors += 1;
+      return;
+    }
     try {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-      const payload = JSON.stringify(this.store, null, 2);
-      const tmp = `${STORE_PATH}.tmp`;
+      fs.mkdirSync(this.dataDir, { recursive: true });
+      const payload = JSON.stringify(this.store);
+      const tmp = `${this.storePath}.tmp`;
       fs.writeFileSync(tmp, payload, 'utf8');
-      fs.renameSync(tmp, STORE_PATH);
+      fs.renameSync(tmp, this.storePath);
       const now = Date.now();
+      this.lastFlushAt = now;
+      this.flushCount += 1;
       if (now - this.lastBackupAt > 15_000) {
         this.lastBackupAt = now;
-        fs.writeFileSync(BACKUP_PATH, payload, 'utf8');
+        const bakTmp = `${this.backupPath}.tmp`;
+        fs.writeFileSync(bakTmp, payload, 'utf8');
+        fs.renameSync(bakTmp, this.backupPath);
+      }
+      if (this.pgAdapter?.connected) {
+        this.pgDirty = true;
+        this.pgWriteChain = this.pgWriteChain
+          .then(async () => {
+            if (!this.pgDirty || !this.pgAdapter?.connected) return;
+            this.pgDirty = false;
+            try {
+              await this.pgAdapter.upsertSnapshotInTransaction(this.store);
+            } catch (err) {
+              // Preserve dirty flag so the next flush retries failed writes cleanly
+              this.pgDirty = true;
+              this.saveErrors += 1;
+              throw err;
+            }
+          })
+          .catch(() => {
+            // Error already counted above
+          });
       }
     } catch {
-      // Ignore write failures on read-only filesystems
+      this.saveErrors += 1;
+    }
+  }
+
+  public isSessionHashActive(tokenHash: string): boolean {
+    if (!tokenHash) return false;
+    const sess = Object.hasOwn(this.store.sessions, tokenHash) ? this.store.sessions[tokenHash] : undefined;
+    if (!sess || sess.revokedAt) return false;
+    if (sess.expiresAt <= Date.now()) {
+      sess.revokedAt = Date.now();
+      return false;
+    }
+    return true;
+  }
+
+  public async waitForPgFlush(): Promise<void> {
+    await this.pgWriteChain;
+  }
+
+  public async isReady(): Promise<{ ok: boolean; postgresOk: boolean | null }> {
+    if (!this.storageHealthy) return { ok: false, postgresOk: this.pgAdapter ? false : null };
+    if (this.pgAdapter) {
+      const pgOk = await this.pgAdapter.ping();
+      return { ok: pgOk, postgresOk: pgOk };
+    }
+    return { ok: true, postgresOk: null };
+  }
+
+  public createSession(accountId: string, deviceLabel?: string): { token: string; session: ExplorerSessionRecord } {
+    const token = crypto.randomBytes(24).toString('hex');
+    const tokenHash = hashToken(token);
+    const now = Date.now();
+    const session: ExplorerSessionRecord = {
+      tokenHash,
+      accountId,
+      deviceLabel: deviceLabel ? String(deviceLabel).slice(0, 48) : undefined,
+      createdAt: now,
+      lastSeenAt: now,
+      expiresAt: now + SESSION_TTL_MS,
+    };
+    this.store.sessions[tokenHash] = session;
+    const acc = this.store.accounts[accountId];
+    if (acc) acc.tokenHash = tokenHash;
+    this.pruneExpiredSessions(now);
+    return { token, session };
+  }
+
+  public revokeSession(token: string): boolean {
+    if (!token) return false;
+    const targetHash = hashToken(token);
+    const sess = Object.hasOwn(this.store.sessions, targetHash) ? this.store.sessions[targetHash] : undefined;
+    if (!sess || sess.revokedAt) return false;
+    sess.revokedAt = Date.now();
+    return true;
+  }
+
+  public revokeAllSessionsForAccount(accountId: string): number {
+    const now = Date.now();
+    let count = 0;
+    for (const sess of Object.values(this.store.sessions)) {
+      if (sess.accountId === accountId && !sess.revokedAt) {
+        sess.revokedAt = now;
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  public pruneExpiredSessions(now = Date.now()): void {
+    const entries = Object.entries(this.store.sessions);
+    if (entries.length < 5000) return;
+    for (const [k, s] of entries) {
+      if (s.revokedAt || s.expiresAt <= now) {
+        delete this.store.sessions[k];
+      }
     }
   }
 
   public findAccountByToken(token: string): ExplorerAccount | null {
-    if (!token) return null;
+    if (!token || typeof token !== 'string' || token.length < 16) return null;
     const targetHash = hashToken(token);
-    for (const acc of Object.values(this.store.accounts)) {
-      if (acc.tokenHash === targetHash) {
-        acc.lastSeenAt = Date.now();
-        return acc;
-      }
+    const sess = Object.hasOwn(this.store.sessions, targetHash) ? this.store.sessions[targetHash] : undefined;
+    if (!sess || sess.revokedAt) return null;
+    const now = Date.now();
+    if (sess.expiresAt <= now) {
+      sess.revokedAt = now;
+      return null;
     }
-    return null;
+    try {
+      const a = Buffer.from(sess.tokenHash, 'hex');
+      const b = Buffer.from(targetHash, 'hex');
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+    } catch {
+      return null;
+    }
+    const acc = Object.hasOwn(this.store.accounts, sess.accountId)
+      ? this.store.accounts[sess.accountId]
+      : undefined;
+    if (!acc) return null;
+    sess.lastSeenAt = now;
+    acc.lastSeenAt = now;
+    return acc;
   }
 
   public logAntiCheat(accountId: string, type: string, detail: string): void {
@@ -441,6 +823,62 @@ export class PersistenceManager {
     });
     if (this.store.antiCheatEvents.length > 300) {
       this.store.antiCheatEvents = this.store.antiCheatEvents.slice(-300);
+    }
+  }
+
+  public isSyncKeyProcessed(key: string): boolean {
+    if (!key) return true;
+    const map = this.store.processedSyncKeyMap ?? (this.store.processedSyncKeyMap = {});
+    const exp = Object.hasOwn(map, key) ? map[key] : 0;
+    if (exp > Date.now()) return true;
+    return this.store.processedSyncKeys.includes(key);
+  }
+
+  public markSyncKeyProcessed(key: string, ttlMs = SESSION_TTL_MS): void {
+    const now = Date.now();
+    const map = this.store.processedSyncKeyMap ?? (this.store.processedSyncKeyMap = {});
+    map[key] = now + ttlMs;
+    const entries = Object.entries(map);
+    if (entries.length > 5000) {
+      for (const [k, exp] of entries) {
+        if (exp <= now) delete map[k];
+      }
+    }
+    this.store.processedSyncKeys.push(key);
+    if (this.store.processedSyncKeys.length > 500) {
+      this.store.processedSyncKeys = this.store.processedSyncKeys.slice(-500);
+    }
+  }
+
+  public isChallengeProcessed(challengeId: string): boolean {
+    if (!challengeId) return true;
+    const map = this.store.processedChallengeMap ?? (this.store.processedChallengeMap = {});
+    const exp = Object.hasOwn(map, challengeId) ? map[challengeId] : 0;
+    if (exp > Date.now()) return true;
+    return this.store.processedLearningChallengeIds.includes(challengeId);
+  }
+
+  public markChallengeProcessed(challengeId: string, expiresAt: number): void {
+    const now = Date.now();
+    const map = this.store.processedChallengeMap ?? (this.store.processedChallengeMap = {});
+    // Keep challenge marked for at least 15 minutes past expiry so unexpired replays never succeed
+    map[challengeId] = Math.max(now + 15 * 60_000, expiresAt + 60_000);
+    const entries = Object.entries(map);
+    if (entries.length > 5000) {
+      for (const [k, exp] of entries) {
+        if (exp <= now) delete map[k];
+      }
+    }
+    this.store.processedLearningChallengeIds.push(challengeId);
+    if (this.store.processedLearningChallengeIds.length > 1000) {
+      this.store.processedLearningChallengeIds = this.store.processedLearningChallengeIds.slice(-1000);
+    }
+  }
+
+  public appendMatchRecord(record: MatchHistoryRecord): void {
+    this.store.matchRecords.push(record);
+    if (this.store.matchRecords.length > 5000) {
+      this.store.matchRecords = this.store.matchRecords.slice(-5000);
     }
   }
 

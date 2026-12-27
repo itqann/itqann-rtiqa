@@ -146,6 +146,33 @@ export function ProgressionHubModal({
     if (tab === 'events') {
       void loadGlobalEvents();
     }
+    const onWorldEventUpdate = (evt: Event) => {
+      const detail = (
+        evt as CustomEvent<{
+          id: string;
+          progress: number;
+          goal: number;
+          contributorCount: number;
+          completed: boolean;
+        }>
+      ).detail;
+      if (!detail?.id) return;
+      setEvents((prev) =>
+        prev.map((ev) =>
+          ev.id === detail.id
+            ? {
+                ...ev,
+                progress: detail.progress,
+                goal: detail.goal,
+                contributorCount: detail.contributorCount,
+                completed: detail.completed,
+              }
+            : ev,
+        ),
+      );
+    };
+    window.addEventListener('rtiqa:world-event', onWorldEventUpdate);
+    return () => window.removeEventListener('rtiqa:world-event', onWorldEventUpdate);
   }, [tab]);
 
   const lvlInfo = computeLevel(profile.practiceXp);

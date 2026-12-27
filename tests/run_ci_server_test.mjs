@@ -85,6 +85,11 @@ async function main() {
       RTIQA_TEST_HTTP: BASE_HTTP,
       RTIQA_TEST_WS: BASE_WS,
     });
+    await runCommand(process.execPath, ['tests/verify_two_player_combat.mjs'], {
+      ...process.env,
+      RTIQA_TEST_HTTP: BASE_HTTP,
+      RTIQA_TEST_WS: BASE_WS,
+    });
   } finally {
     server.kill('SIGTERM');
     await new Promise((res) => {

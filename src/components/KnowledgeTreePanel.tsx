@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   computeDomainMastery,
   getKnowledgeDomains,
@@ -10,6 +10,7 @@ import {
   KnowledgeNodeDef,
 } from '../core/knowledgeTreeEngine';
 import { getAbilityTierUpgrade } from '../core/combatEnvironmentAndSynergy';
+import { onlineClient } from '../core/onlineClient';
 import { PlayerProfile } from '../core/profileStore';
 
 interface KnowledgeTreePanelProps {
@@ -42,7 +43,12 @@ export function KnowledgeTreePanel({
   const [chosenOpt, setChosenOpt] = useState<string | null>(null);
   const [showRafeqHint, setShowRafeqHint] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
+  const [verifying, setVerifying] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+  const signedNodeChallengeRef = useRef<{
+    nodeId: string;
+    challenge: NonNullable<Awaited<ReturnType<typeof onlineClient.requestLearningChallenge>>['challenge']>;
+  } | null>(null);
 
   const activeDomain = domains.find((d) => d.id === selectedDomain) ?? domains[0];
   const domainMastery = computeDomainMastery(selectedDomain, profile.knowledgeNodes);
@@ -52,6 +58,28 @@ export function KnowledgeTreePanel({
   const activeNode: KnowledgeNodeDef =
     domainNodes.find((n) => n.id === selectedNodeId) ?? domainNodes[0];
   const activeAvail = activeNode ? getNodeAvailability(activeNode.id, profile.knowledgeNodes) : 'locked';
+
+  useEffect(() => {
+    if (!activeNode || activeAvail === 'locked' || !onlineClient.getAccount()) {
+      signedNodeChallengeRef.current = null;
+      return;
+    }
+    let cancelled = false;
+    onlineClient
+      .requestLearningChallenge({
+        kind: 'knowledge_node',
+        targetId: activeNode.id,
+      })
+      .then((res) => {
+        if (!cancelled && res.ok && res.challenge) {
+          signedNodeChallengeRef.current = { nodeId: activeNode.id, challenge: res.challenge };
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeNode?.id, activeAvail]);
 
   const selectDomain = (domId: KnowledgeDomainId) => {
     const nextNodes = getNodesForDomain(domId);
@@ -92,8 +120,8 @@ export function KnowledgeTreePanel({
     }
   };
 
-  const submitAnswer = () => {
-    if (!activeNode || !chosenOpt) return;
+  const submitAnswer = async () => {
+    if (!activeNode || !chosenOpt || verifying) return;
     if (activeAvail === 'locked') {
       setFeedback({
         ok: false,
@@ -113,13 +141,76 @@ export function KnowledgeTreePanel({
       });
       return;
     }
+
+    let serverVerified = false;
+    if (onlineClient.getAccount()) {
+      setVerifying(true);
+      try {
+        let ch =
+          signedNodeChallengeRef.current?.nodeId === activeNode.id
+            ? signedNodeChallengeRef.current.challenge
+            : null;
+        if (!ch) {
+          const req = await onlineClient.requestLearningChallenge({
+            kind: 'knowledge_node',
+            targetId: activeNode.id,
+          });
+          ch = req.ok && req.challenge ? req.challenge : null;
+        }
+        if (!ch) {
+          setFeedback({
+            ok: false,
+            msg: L('تعذر بدء تحدي التحقق من الخادم — حاول مجددًا.', 'Could not obtain a signed verification challenge — try again.'),
+          });
+          return;
+        }
+        const waitMs = Math.max(0, 560 - (Date.now() - ch.issuedAt));
+        if (waitMs > 0) {
+          await new Promise((resolve) => window.setTimeout(resolve, waitMs));
+        }
+        const vRes = await onlineClient.submitLearningVerification({
+          challenge: ch,
+          answer: chosenOpt,
+        });
+        signedNodeChallengeRef.current = null;
+        if (!vRes.ok || !vRes.verified) {
+          const errFallbackAr =
+            vRes.error === 'learning_wrong_cooldown'
+              ? 'تم إيقاف التحقق مؤقتًا بعد عدة محاولات خاطئة — انتظر قليلًا.'
+              : vRes.error === 'submitted_too_fast'
+                ? 'تم إرسال الإجابة بسرعة كبيرة — أعد المحاولة بتأنٍ.'
+                : 'تعذر توثيق الإجابة من الخادم.';
+          const errFallbackEn =
+            vRes.error === 'learning_wrong_cooldown'
+              ? 'Verification temporarily paused after repeated wrong attempts — please wait.'
+              : vRes.error === 'submitted_too_fast'
+                ? 'Submitted too quickly — please review carefully and retry.'
+                : 'Server verification rejected this answer.';
+          setFeedback({
+            ok: false,
+            msg: L(vRes.feedbackAr || errFallbackAr, vRes.feedbackEn || errFallbackEn),
+          });
+          return;
+        }
+        serverVerified = true;
+      } catch {
+        setFeedback({
+          ok: false,
+          msg: L('تعذر الاتصال بالخادم لتوثيق الإتقان — تحقق من الاتصال.', 'Network error while verifying mastery with server.'),
+        });
+        return;
+      } finally {
+        setVerifying(false);
+      }
+    }
+
     const accuracy = showRafeqHint ? 0.85 : 1.0;
     onCompleteNode(activeNode.id, accuracy);
     setFeedback({
       ok: true,
       msg: L(
-        `أحسنت! أُتقنت وحدة «${activeNode.titleAr}» وتقدّم مسار التخصص دون اعتبار المجال مكتملًا قبل إنهاء بقية الوحدات.`,
-        `Great solve! "${activeNode.titleEn}" mastered — finish all units to master the full domain.`,
+        `أحسنت! أُتقنت وحدة «${activeNode.titleAr}»${serverVerified ? ' (مُوثّق بالخادم ✓)' : ''} وتقدّم مسار التخصص.`,
+        `Great solve! "${activeNode.titleEn}" mastered${serverVerified ? ' (Server Verified ✓)' : ''} — specialization advanced.`,
       ),
     });
   };
@@ -341,14 +432,16 @@ export function KnowledgeTreePanel({
                     </button>
                     <button
                       type="button"
-                      disabled={!chosenOpt}
+                      disabled={!chosenOpt || verifying}
                       data-verify-node="true"
                       onClick={submitAnswer}
                       className="cursor-pointer rounded-lg bg-teal-500 px-4 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-teal-400 disabled:opacity-45"
                     >
-                      {activeAvail === 'completed'
-                        ? L('مراجعة وتثبيت الفهم', 'Re-verify Mastery')
-                        : L('تحقّق وافتح المفهوم', 'Verify & Unlock Node')}
+                      {verifying
+                        ? L('جارٍ التحقق...', 'Verifying...')
+                        : activeAvail === 'completed'
+                          ? L('مراجعة وتثبيت الفهم', 'Re-verify Mastery')
+                          : L('تحقّق وافتح المفهوم', 'Verify & Unlock Node')}
                     </button>
                   </div>
                 </div>

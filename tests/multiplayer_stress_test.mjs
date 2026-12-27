@@ -102,11 +102,49 @@ function solveDuelPrompt(duel) {
     return { baseDrops, acidDrops, catalyst: Number(prompt.targetCatalyst) };
   }
   if (kind === 'coding') {
-    // Default explorer path from (0,2) East avoiding (1,1) to (3,1): F -> F -> F -> L -> F
+    const size = Number(prompt.gridSize) || 5;
+    const obs = new Set((prompt.obstacles || []).map(([x, y]) => `${x},${y}`));
+    const dirs = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+    const start = { x: Number(prompt.startX), y: Number(prompt.startY), dir: Number(prompt.startDir), seq: [] };
+    const q = [start];
+    const seen = new Set([`${start.x},${start.y},${start.dir}`]);
+    while (q.length > 0) {
+      const cur = q.shift();
+      if (cur.x === prompt.goalX && cur.y === prompt.goalY) return cur.seq;
+      if (cur.seq.length >= (prompt.maxSteps || 8)) continue;
+      const [dx, dy] = dirs[cur.dir];
+      const nx = cur.x + dx;
+      const ny = cur.y + dy;
+      if (nx >= 0 && nx < size && ny >= 0 && ny < size && !obs.has(`${nx},${ny}`)) {
+        const k = `${nx},${ny},${cur.dir}`;
+        if (!seen.has(k)) {
+          seen.add(k);
+          q.push({ x: nx, y: ny, dir: cur.dir, seq: [...cur.seq, 'F'] });
+        }
+      }
+      for (const turn of ['L', 'R']) {
+        const nd = turn === 'L' ? (cur.dir + 3) % 4 : (cur.dir + 1) % 4;
+        const k = `${cur.x},${cur.y},${nd}`;
+        if (!seen.has(k)) {
+          seen.add(k);
+          q.push({ x: cur.x, y: cur.y, dir: nd, seq: [...cur.seq, turn] });
+        }
+      }
+    }
     return ['F', 'F', 'F', 'L', 'F'];
   }
   if (kind === 'linguistics') {
-    return 0;
+    const knownAnswers = [
+      'al-Khwarizmi',
+      'Al-Jabr',
+      'Ibn al-Haytham',
+      'Ampere',
+      'Glass Prism',
+      'Neutral solution',
+    ];
+    const opts = Array.isArray(prompt.options) ? prompt.options : [];
+    const idx = opts.findIndex((o) => knownAnswers.some((ans) => String(o?.en || '').includes(ans)));
+    return idx >= 0 ? idx : 0;
   }
   if (kind === 'triangulation') {
     // Search valid integer grid [2..5] x [2..5] matching distA & distB
@@ -241,7 +279,8 @@ async function run() {
   const fastRes = await clients[0].waitFor((m) => m.type === 'duel:result' && m.duelId === duelMsg.duel.id, 'duel:result(fast)');
   assert(fastRes.ok === false && fastRes.error === 'submitted_too_fast', `Expected submitted_too_fast, got ${JSON.stringify(fastRes)}`);
 
-  // 6b. Request a second duel, wait > 220ms, submit valid mathematical solution -> server grants victory!
+  // 6b. Wait for server's 2.5s anti-spam duel cooldown, request a second duel, wait > 220ms, submit valid solution!
+  await delay(2600);
   clients[0].clearMessages();
   clients[0].send({ type: 'duel:request', defenderId: users[1].account.id });
   const duelMsg2 = await clients[0].waitFor((m) => m.type === 'duel:challenge', 'duel:challenge(2)');
@@ -294,7 +333,7 @@ async function run() {
   assert(syncRes1.status === 200, `Expected 200 on sync, got ${syncRes1.status}`);
   assert(syncJson1.serverAuthoritative === false, 'Practice sync MUST have serverAuthoritative=false');
   assert(syncJson1.ratingDelta === 0, 'Practice sync MUST NOT change competitive rating');
-  assert(syncJson1.verifiedXp <= 180, 'Practice sync XP must be capped <= 180');
+  assert(syncJson1.verifiedXp <= 60, `Practice sync XP must be capped <= 60, got ${syncJson1.verifiedXp}`);
 
   const syncResDup = await fetch(`${BASE_HTTP}/api/v1/games/records/sync`, {
     method: 'POST',
@@ -316,6 +355,10 @@ async function run() {
   step('11. Anti-Cheat Audit Log Verification', `events=${health1.antiCheatEventsCount}`);
 
   // 12. Online profile sync bounds, world live-feed & quick explore live world
+  const beforeSyncMe = await (await fetch(`${BASE_HTTP}/api/v1/auth/me`, {
+    headers: { Authorization: `Bearer ${users[3].token}` },
+  })).json();
+  const beforePracticeXp = Number(beforeSyncMe.account?.profileState?.practiceXp || 0);
   const profileSyncRes = await fetch(`${BASE_HTTP}/api/v1/profile/sync`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${users[3].token}` },
@@ -329,7 +372,11 @@ async function run() {
   });
   assert(profileSyncRes.status === 200, `Expected 200 on profile sync, got ${profileSyncRes.status}`);
   const profileSyncJson = await profileSyncRes.json();
-  assert(profileSyncJson.account?.profileState?.practiceXp === 0, 'Profile sync must ignore client XP injection');
+  assert(
+    profileSyncJson.account?.profileState?.practiceXp === beforePracticeXp &&
+      beforePracticeXp <= 60,
+    `Profile sync must ignore client XP injection (before=${beforePracticeXp}, after=${profileSyncJson.account?.profileState?.practiceXp})`,
+  );
   assert(profileSyncJson.account?.profileState?.coins <= 160, 'Profile sync must ignore client coin injection');
 
   clients[4].clearMessages();

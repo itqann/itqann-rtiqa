@@ -25,4 +25,10 @@ dist/
 .env
 .env.*
 !.env.example
+*.pem
+*.corrupt.*
+.playwright-cli/
+android/local.properties
+android/app/build/
+android/.gradle/
 TestResults/
