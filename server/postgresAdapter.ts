@@ -27,6 +27,49 @@ export interface PgPoolLike {
   end(): Promise<void>;
 }
 
+function toTimestampMs(raw: unknown, fallbackMs: number): number {
+  if (raw instanceof Date) {
+    const ms = raw.getTime();
+    return Number.isFinite(ms) ? Math.trunc(ms) : fallbackMs;
+  }
+  if (typeof raw === 'number' && Number.isFinite(raw)) return Math.trunc(raw);
+  if (typeof raw === 'string' && raw.trim()) {
+    const ms = new Date(raw).getTime();
+    return Number.isFinite(ms) ? Math.trunc(ms) : fallbackMs;
+  }
+  return fallbackMs;
+}
+
+function toNullableTimestampMs(raw: unknown): number | null {
+  if (raw === null || raw === undefined) return null;
+  if (raw instanceof Date) {
+    const ms = raw.getTime();
+    return Number.isFinite(ms) ? Math.trunc(ms) : null;
+  }
+  if (typeof raw === 'number' && Number.isFinite(raw)) return Math.trunc(raw);
+  if (typeof raw === 'string' && raw.trim()) {
+    const ms = new Date(raw).getTime();
+    return Number.isFinite(ms) ? Math.trunc(ms) : null;
+  }
+  return null;
+}
+
+function toIsoTimestamp(raw: unknown): string {
+  if (raw instanceof Date && Number.isFinite(raw.getTime())) {
+    return raw.toISOString();
+  }
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return new Date(raw).toISOString();
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    const parsed = new Date(raw);
+    if (Number.isFinite(parsed.getTime())) {
+      return parsed.toISOString();
+    }
+  }
+  throw new Error(`invalid_timestamp_value: ${String(raw)}`);
+}
+
 /**
  * Rtiqa World — Full PostgreSQL Adapter (activates only when DATABASE_URL is explicitly configured).
  * Covers every table defined in server/schema.sql with strictly parameterized queries
@@ -116,7 +159,7 @@ export class PostgresAdapter {
             acc.ageBracket,
             acc.safeMode,
             Boolean(acc.moderationFlagged),
-            acc.chatMutedUntil ?? null,
+            toNullableTimestampMs(acc.chatMutedUntil),
             acc.rating,
             acc.seasonXp,
             acc.wins,
@@ -124,8 +167,8 @@ export class PostgresAdapter {
             acc.duelsWon,
             acc.rescues,
             acc.clubId,
-            acc.createdAt,
-            acc.lastSeenAt,
+            toTimestampMs(acc.createdAt, Date.now()),
+            toTimestampMs(acc.lastSeenAt, Date.now()),
           ],
         );
 
@@ -162,7 +205,7 @@ export class PostgresAdapter {
               acc.profileState.gems,
               JSON.stringify(acc.profileState.appearance ?? {}),
               JSON.stringify(acc.profileState.homeState ?? {}),
-              acc.profileState.updatedAt,
+              toTimestampMs(acc.profileState.updatedAt, Date.now()),
             ],
           );
 
@@ -191,7 +234,7 @@ export class PostgresAdapter {
                 JSON.stringify(edu.grandAdventureProgress.unlockedHiddenLabs),
                 JSON.stringify(edu.rareTools),
                 edu.verifiedXp,
-                edu.updatedAt,
+                toTimestampMs(edu.updatedAt, Date.now()),
               ],
             );
           }
@@ -254,10 +297,10 @@ export class PostgresAdapter {
             sess.tokenHash,
             sess.accountId,
             sess.deviceLabel ?? null,
-            sess.expiresAt,
-            sess.revokedAt ?? null,
-            sess.createdAt,
-            sess.lastSeenAt,
+            toTimestampMs(sess.expiresAt, Date.now()),
+            toNullableTimestampMs(sess.revokedAt),
+            toTimestampMs(sess.createdAt, Date.now()),
+            toTimestampMs(sess.lastSeenAt, Date.now()),
           ],
         );
       }
@@ -270,7 +313,7 @@ export class PostgresAdapter {
              name = EXCLUDED.name,
              description = EXCLUDED.description,
              total_rating = EXCLUDED.total_rating`,
-          [club.id, club.name, club.tag, club.description, club.totalRating, club.createdAt],
+          [club.id, club.name, club.tag, club.description, club.totalRating, toTimestampMs(club.createdAt, Date.now())],
         );
         const validMembers = club.members.filter((mid) => Object.hasOwn(store.accounts, mid));
         await client.query(
@@ -304,13 +347,13 @@ export class PostgresAdapter {
             tourn.titleEn,
             tourn.mode,
             tourn.mapId,
-            tourn.startsAt,
+            toIsoTimestamp(tourn.startsAt),
             tourn.prizeBadgeAr,
             tourn.prizeBadgeEn,
             tourn.maxParticipants,
             tourn.status,
             tourn.ageCohort ?? 'all',
-            tourn.completedAt ?? null,
+            toNullableTimestampMs(tourn.completedAt),
             JSON.stringify(tourn.winners ?? []),
           ],
         );
@@ -350,7 +393,7 @@ export class PostgresAdapter {
             rec.verifiedXp,
             rec.ratingDelta,
             rec.serverAuthoritative,
-            rec.createdAt,
+            toTimestampMs(rec.createdAt, Date.now()),
           ],
         );
       }
@@ -376,8 +419,8 @@ export class PostgresAdapter {
             rep.priority ?? 'normal',
             rep.status,
             rep.moderatorNote,
-            rep.reviewedAt,
-            rep.createdAt,
+            toNullableTimestampMs(rep.reviewedAt),
+            toTimestampMs(rep.createdAt, Date.now()),
           ],
         );
       }
@@ -391,7 +434,7 @@ export class PostgresAdapter {
              status = EXCLUDED.status,
              moderator_note = EXCLUDED.moderator_note,
              reviewed_at = EXCLUDED.reviewed_at`,
-          [ap.id, ap.accountId, ap.reason, ap.status, ap.moderatorNote, ap.reviewedAt, ap.createdAt],
+          [ap.id, ap.accountId, ap.reason, ap.status, ap.moderatorNote, toNullableTimestampMs(ap.reviewedAt), toTimestampMs(ap.createdAt, Date.now())],
         );
       }
 
@@ -476,7 +519,7 @@ export class PostgresAdapter {
           `INSERT INTO world_feed (id, kind, actor_name, text_ar, text_en, created_at)
            VALUES ($1,$2,$3,$4,$5,to_timestamp($6/1000.0))
            ON CONFLICT (id) DO NOTHING`,
-          [wf.id, wf.kind, wf.actorName, wf.textAr, wf.textEn, wf.at],
+          [wf.id, wf.kind, wf.actorName, wf.textAr, wf.textEn, toTimestampMs(wf.at, Date.now())],
         );
       }
 
@@ -485,7 +528,7 @@ export class PostgresAdapter {
           `INSERT INTO processed_sync_keys (idempotency_key, expires_at)
            VALUES ($1, to_timestamp($2/1000.0))
            ON CONFLICT (idempotency_key) DO NOTHING`,
-          [syncKey, exp],
+          [syncKey, toTimestampMs(exp, Date.now())],
         );
       }
 
@@ -494,7 +537,7 @@ export class PostgresAdapter {
           `INSERT INTO learning_verification_logs (challenge_id, account_id, kind, target_id, verified, xp_awarded, expires_at)
            VALUES ($1, NULL, 'knowledge_node', 'verified', TRUE, 0, to_timestamp($2/1000.0))
            ON CONFLICT (challenge_id) DO NOTHING`,
-          [chId.slice(0, 64), exp],
+          [chId.slice(0, 64), toTimestampMs(exp, Date.now())],
         );
       }
 
@@ -512,7 +555,7 @@ export class PostgresAdapter {
              WHERE account_id = $1::varchar AND event_type = $2::varchar
                AND ABS(EXTRACT(EPOCH FROM created_at) * 1000.0 - $4::double precision) < 2
            )`,
-          [ac.accountId, ac.type.slice(0, 40), ac.detail.slice(0, 200), ac.at],
+          [ac.accountId, ac.type.slice(0, 40), ac.detail.slice(0, 200), toTimestampMs(ac.at, Date.now())],
         );
       }
 
@@ -530,6 +573,7 @@ export class PostgresAdapter {
     const accRes = await this.pool.query('SELECT * FROM explorer_accounts');
     if (accRes.rows.length === 0) return null;
 
+    const now = Date.now();
     const accounts: Record<string, ExplorerAccount> = {};
     for (const r of accRes.rows) {
       const id = String(r.id);
@@ -541,7 +585,7 @@ export class PostgresAdapter {
         recoveryCodeHash: r.recovery_code_hash ? String(r.recovery_code_hash) : undefined,
         isPermanent: Boolean(r.is_permanent),
         moderationFlagged: Boolean(r.moderation_flagged),
-        chatMutedUntil: r.chat_muted_until ? new Date(String(r.chat_muted_until)).getTime() : null,
+        chatMutedUntil: toNullableTimestampMs(r.chat_muted_until),
         displayName: String(r.display_name ?? 'Explorer'),
         countryCode: String(r.country_code ?? 'GL').trim(),
         ageBracket: (r.age_bracket === 'teen' || r.age_bracket === 'adult' ? r.age_bracket : 'child'),
@@ -559,8 +603,8 @@ export class PostgresAdapter {
         blockedIds: [],
         registeredTournaments: [],
         completedDailyIds: [],
-        createdAt: r.created_at ? new Date(String(r.created_at)).getTime() : Date.now(),
-        lastSeenAt: r.last_seen_at ? new Date(String(r.last_seen_at)).getTime() : Date.now(),
+        createdAt: toTimestampMs(r.created_at, now),
+        lastSeenAt: toTimestampMs(r.last_seen_at, now),
       };
     }
 
@@ -574,7 +618,7 @@ export class PostgresAdapter {
         gems: Number(r.gems ?? 10),
         appearance: (r.appearance as Record<string, unknown>) ?? {},
         homeState: (r.home_state as Record<string, unknown>) ?? {},
-        updatedAt: r.updated_at ? new Date(String(r.updated_at)).getTime() : Date.now(),
+        updatedAt: toTimestampMs(r.updated_at, now),
       };
     }
 
@@ -583,7 +627,7 @@ export class PostgresAdapter {
       const acc = accounts[String(r.account_id)];
       if (!acc) continue;
       if (!acc.profileState) {
-        acc.profileState = { practiceXp: 0, coins: 160, gems: 10, appearance: {}, homeState: {}, updatedAt: Date.now() };
+        acc.profileState = { practiceXp: 0, coins: 160, gems: 10, appearance: {}, homeState: {}, updatedAt: now };
       }
       const gap = (r.grand_adventure_progress as Record<string, unknown>) ?? {};
       acc.profileState.educationState = {
@@ -597,7 +641,7 @@ export class PostgresAdapter {
         knowledgeNodeIds: Array.isArray(r.knowledge_node_ids) ? (r.knowledge_node_ids as string[]) : [],
         rareTools: Array.isArray(r.rare_tools) ? (r.rare_tools as string[]) : [],
         verifiedXp: Number(r.verified_xp ?? 0),
-        updatedAt: r.updated_at ? new Date(String(r.updated_at)).getTime() : Date.now(),
+        updatedAt: toTimestampMs(r.updated_at, now),
       };
     }
 
@@ -611,9 +655,9 @@ export class PostgresAdapter {
         tokenHash,
         accountId,
         deviceLabel: r.device_label ? String(r.device_label) : undefined,
-        expiresAt: new Date(String(r.expires_at)).getTime(),
-        createdAt: r.created_at ? new Date(String(r.created_at)).getTime() : Date.now(),
-        lastSeenAt: r.last_seen_at ? new Date(String(r.last_seen_at)).getTime() : Date.now(),
+        expiresAt: toTimestampMs(r.expires_at, now),
+        createdAt: toTimestampMs(r.created_at, now),
+        lastSeenAt: toTimestampMs(r.last_seen_at, now),
       };
     }
 
@@ -650,7 +694,7 @@ export class PostgresAdapter {
         description: String(r.description ?? ''),
         members: [],
         totalRating: Number(r.total_rating ?? 0),
-        createdAt: r.created_at ? new Date(String(r.created_at)).getTime() : Date.now(),
+        createdAt: toTimestampMs(r.created_at, now),
       };
     }
     const cmRes = await this.pool.query('SELECT club_id, account_id FROM club_members');
@@ -666,14 +710,14 @@ export class PostgresAdapter {
       titleEn: String(r.title_en),
       mode: r.mode as TournamentRecord['mode'],
       mapId: r.map_id as TournamentRecord['mapId'],
-      startsAt: String(r.starts_at),
+      startsAt: toIsoTimestamp(r.starts_at),
       prizeBadgeAr: String(r.prize_badge_ar),
       prizeBadgeEn: String(r.prize_badge_en),
       maxParticipants: Number(r.max_participants),
       participants: [],
       status: r.status as TournamentRecord['status'],
       ageCohort: (r.age_cohort === 'child' || r.age_cohort === 'teen_adult' ? r.age_cohort : 'all'),
-      completedAt: r.completed_at ? new Date(String(r.completed_at)).getTime() : null,
+      completedAt: toNullableTimestampMs(r.completed_at),
       winners: Array.isArray(r.winners_json) ? (r.winners_json as TournamentRecord['winners']) : [],
     }));
     const trRes = await this.pool.query('SELECT tournament_id, account_id FROM tournament_registrations');
@@ -702,7 +746,7 @@ export class PostgresAdapter {
       verifiedXp: Number(r.verified_xp ?? 0),
       ratingDelta: Number(r.rating_delta ?? 0),
       serverAuthoritative: Boolean(r.server_authoritative),
-      createdAt: r.created_at ? new Date(String(r.created_at)).getTime() : Date.now(),
+      createdAt: toTimestampMs(r.created_at, now),
     }));
 
     const repRes = await this.pool.query('SELECT * FROM safety_reports ORDER BY created_at ASC LIMIT 500');
@@ -717,8 +761,8 @@ export class PostgresAdapter {
       priority: r.priority === 'high' ? 'high' : 'normal',
       status: r.status as SafetyReportRecord['status'],
       moderatorNote: String(r.moderator_note ?? ''),
-      reviewedAt: r.reviewed_at ? new Date(String(r.reviewed_at)).getTime() : null,
-      createdAt: r.created_at ? new Date(String(r.created_at)).getTime() : Date.now(),
+      reviewedAt: toNullableTimestampMs(r.reviewed_at),
+      createdAt: toTimestampMs(r.created_at, now),
     }));
 
     const apRes = await this.pool.query('SELECT * FROM safety_appeals ORDER BY created_at ASC LIMIT 300');
@@ -728,8 +772,8 @@ export class PostgresAdapter {
       reason: String(r.reason ?? ''),
       status: (r.status === 'upheld' || r.status === 'overturned' ? r.status : 'open'),
       moderatorNote: String(r.moderator_note ?? ''),
-      reviewedAt: r.reviewed_at ? new Date(String(r.reviewed_at)).getTime() : null,
-      createdAt: r.created_at ? new Date(String(r.created_at)).getTime() : Date.now(),
+      reviewedAt: toNullableTimestampMs(r.reviewed_at),
+      createdAt: toTimestampMs(r.created_at, now),
     }));
 
     const dcRes = await this.pool.query('SELECT account_id, event_id, day_key FROM daily_completions');
@@ -750,7 +794,7 @@ export class PostgresAdapter {
       actorName: String(r.actor_name),
       textAr: String(r.text_ar),
       textEn: String(r.text_en),
-      at: r.created_at ? new Date(String(r.created_at)).getTime() : Date.now(),
+      at: toTimestampMs(r.created_at, now),
     }));
 
     const geRes = await this.pool.query('SELECT * FROM global_events');
@@ -806,16 +850,16 @@ export class PostgresAdapter {
     const processedSyncKeyMap: Record<string, number> = {};
     for (const r of skRes.rows) {
       const k = String(r.idempotency_key);
-      const exp = r.expires_at ? new Date(String(r.expires_at)).getTime() : Date.now() + 86_400_000;
-      if (exp > Date.now()) processedSyncKeyMap[k] = exp;
+      const exp = toTimestampMs(r.expires_at, now + 86_400_000);
+      if (exp > now) processedSyncKeyMap[k] = exp;
     }
 
     const chRes = await this.pool.query('SELECT challenge_id, expires_at FROM learning_verification_logs');
     const processedChallengeMap: Record<string, number> = {};
     for (const r of chRes.rows) {
       const k = String(r.challenge_id);
-      const exp = r.expires_at ? new Date(String(r.expires_at)).getTime() : Date.now() + 900_000;
-      if (exp > Date.now()) processedChallengeMap[k] = exp;
+      const exp = toTimestampMs(r.expires_at, now + 900_000);
+      if (exp > now) processedChallengeMap[k] = exp;
     }
 
     const acRes = await this.pool.query('SELECT account_id, event_type, detail, created_at FROM anti_cheat_events ORDER BY created_at ASC LIMIT 300');
@@ -823,7 +867,7 @@ export class PostgresAdapter {
       accountId: String(r.account_id),
       type: String(r.event_type),
       detail: String(r.detail ?? ''),
-      at: r.created_at ? new Date(String(r.created_at)).getTime() : Date.now(),
+      at: toTimestampMs(r.created_at, now),
     }));
 
     return {

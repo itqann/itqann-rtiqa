@@ -471,6 +471,7 @@ export class PersistenceManager {
   public lastFlushAt: number | null = null;
   public saveErrors = 0;
   public flushCount = 0;
+  public lastPgError: string | null = null;
   private pgAdapter: PostgresAdapter | null = null;
   private pgWriteChain: Promise<void> = Promise.resolve();
   private pgDirty = false;
@@ -518,9 +519,11 @@ export class PersistenceManager {
           }
           this.hydrateLegacySessions(this.store);
         }
-      } catch {
+      } catch (err) {
         // Keep current in-memory store if initial hydration query fails
         this.saveErrors += 1;
+        this.lastPgError = err instanceof Error ? err.message : String(err);
+        console.error('[persistence] PostgreSQL hydration failed:', this.lastPgError);
       }
       return true;
     }
@@ -544,8 +547,10 @@ export class PersistenceManager {
     this.flushNow();
     if (this.pgAdapter) {
       await this.pgWriteChain.catch(() => {});
-      await this.pgAdapter.upsertSnapshotInTransaction(this.store).catch(() => {
+      await this.pgAdapter.upsertSnapshotInTransaction(this.store).catch((err) => {
         this.saveErrors += 1;
+        this.lastPgError = err instanceof Error ? err.message : String(err);
+        console.error('[persistence] PostgreSQL final flush failed:', this.lastPgError);
       });
       await this.pgAdapter.close();
       this.pgAdapter = null;
@@ -698,15 +703,18 @@ export class PersistenceManager {
             this.pgDirty = false;
             try {
               await this.pgAdapter.upsertSnapshotInTransaction(this.store);
+              this.lastPgError = null;
             } catch (err) {
               // Preserve dirty flag so the next flush retries failed writes cleanly
               this.pgDirty = true;
               this.saveErrors += 1;
+              this.lastPgError = err instanceof Error ? err.message : String(err);
+              console.error('[persistence] PostgreSQL flush failed:', this.lastPgError);
               throw err;
             }
           })
           .catch(() => {
-            // Error already counted above
+            // Error already recorded and logged above
           });
       }
     } catch {
