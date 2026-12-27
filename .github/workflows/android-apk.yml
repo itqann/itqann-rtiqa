@@ -20,7 +20,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: android-actions/setup-android@v3
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: |
+            platform-tools
+            platforms;android-36
+            build-tools;35.0.0
       - name: Install dependencies (frozen lockfile)
         run: bun install --frozen-lockfile
       - name: Build production web bundle
@@ -37,4 +43,5 @@ jobs:
         with:
           name: rtiqa-world-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
           retention-days: 14
