@@ -7,7 +7,6 @@ import { ScientificDiscipline } from '../src/core/scientificCombatEngine';
 import { KnowledgeProgressMap } from '../src/core/knowledgeTreeEngine';
 import { getAbilityTierUpgrade } from '../src/core/combatEnvironmentAndSynergy';
 import { evaluateRigState, getInWorldRigById } from '../src/core/inWorldSimulationEngine';
-import { evaluateRigState, getInWorldRigById } from '../src/core/inWorldSimulationEngine';
 
 export type ResonanceElement = 'physics' | 'optics' | 'energy';
 export type AiArchetype = 'strategist' | 'scout' | 'guardian' | 'scholar';
