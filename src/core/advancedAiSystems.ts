@@ -813,14 +813,21 @@ export function getNpcDestinationForTime(
     if (npcId === 'npc-mentor-sanaa') return { x: 2, z: 5.5 };
     if (npcId === 'npc-engineer-labs') return { x: 18, z: -2 };
     if (npcId === 'npc-neighbor-home') return { x: -24, z: 38 };
+    if (npcId === 'npc-student-yara') return { x: -3, z: 3.5 };
+    if (npcId === 'npc-student-zaid') return { x: 5, z: 4.5 };
+    if (npcId === 'npc-citizen-amira') return { x: -16, z: 43 };
     return { x: homeX, z: homeZ };
   }
-  // Noon (labs, energy, harbor research)
+  // Noon (labs, library, robotics, harbor research)
   if (t >= 0.42 && t < 0.62) {
     if (npcId === 'npc-mentor-sanaa') return { x: 26, z: -20 };
     if (npcId === 'npc-engineer-labs') return { x: 32, z: -36 };
     if (npcId === 'npc-captain-harbor') return { x: -58, z: 19 };
     if (npcId === 'npc-pilot-skyport') return { x: 56, z: -48 };
+    if (npcId === 'npc-student-yara') return { x: -39, z: -19 };
+    if (npcId === 'npc-student-zaid') return { x: 31, z: -35 };
+    if (npcId === 'npc-citizen-amira') return { x: -59, z: 22 };
+    if (npcId === 'npc-geologist-cave') return { x: -24, z: -83 };
     return { x: homeX, z: homeZ };
   }
   // Afternoon (courtyard, clubs, home plaza)
@@ -828,11 +835,17 @@ export function getNpcDestinationForTime(
     if (npcId === 'npc-mentor-sanaa') return { x: 12, z: 22 };
     if (npcId === 'npc-engineer-labs') return { x: 35, z: 2 };
     if (npcId === 'npc-neighbor-home') return { x: -34, z: 48 };
+    if (npcId === 'npc-student-yara') return { x: -34, z: 32 };
+    if (npcId === 'npc-student-zaid') return { x: -14, z: 42 };
+    if (npcId === 'npc-citizen-amira') return { x: -64, z: 75 };
     return { x: homeX, z: homeZ };
   }
-  // Evening (stargazing at plaza / observatory approach)
+  // Evening (stargazing & return toward home quarters)
   if (npcId === 'npc-mentor-sanaa') return { x: -4, z: -22 };
   if (npcId === 'npc-pilot-skyport') return { x: 8, z: -44 };
   if (npcId === 'npc-arch-marib') return { x: 52, z: 54 };
+  if (npcId === 'npc-student-yara') return { x: -31, z: 51 };
+  if (npcId === 'npc-student-zaid') return { x: -22, z: 38 };
+  if (npcId === 'npc-citizen-amira') return { x: -48, z: 52 };
   return { x: homeX, z: homeZ };
 }

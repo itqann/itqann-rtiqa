@@ -70,6 +70,43 @@ function toIsoTimestamp(raw: unknown): string {
   throw new Error(`invalid_timestamp_value: ${String(raw)}`);
 }
 
+export function resolvePgSslConfig(
+  connectionString: string,
+  rawSslEnv: string | undefined = process.env.RTIQA_PG_SSL,
+): false | { rejectUnauthorized: boolean } | undefined {
+  const mode = String(rawSslEnv || '').trim().toLowerCase();
+  if (mode === 'disable' || mode === 'false' || mode === '0') return false;
+  if (mode === 'no-verify') return { rejectUnauthorized: false };
+  if (mode === 'require' || mode === 'true' || mode === '1' || mode === 'verify-full') {
+    return { rejectUnauthorized: true };
+  }
+  try {
+    const u = new URL(connectionString);
+    const sslMode = (u.searchParams.get('sslmode') || '').toLowerCase();
+    if (sslMode === 'disable') return false;
+    if (sslMode === 'no-verify') return { rejectUnauthorized: false };
+    if (sslMode === 'require' || sslMode === 'verify-ca' || sslMode === 'verify-full') {
+      return { rejectUnauthorized: true };
+    }
+    const host = u.hostname.toLowerCase();
+    if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === 'postgres') {
+      return false;
+    }
+    if (
+      host.endsWith('.supabase.co') ||
+      host.endsWith('.supabase.com') ||
+      host.endsWith('.neon.tech') ||
+      host.endsWith('.render.com') ||
+      host.endsWith('.railway.app')
+    ) {
+      return { rejectUnauthorized: true };
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
 /**
  * Rtiqa World — Full PostgreSQL Adapter (activates only when DATABASE_URL is explicitly configured).
  * Covers every table defined in server/schema.sql with strictly parameterized queries
@@ -90,8 +127,10 @@ export class PostgresAdapter {
     if (!connectionString || !/^postgres(ql)?:\/\//i.test(connectionString)) {
       return false;
     }
+    const ssl = resolvePgSslConfig(connectionString);
     const pool = new Pool({
       connectionString,
+      ...(ssl !== undefined ? { ssl } : {}),
       max: Number(process.env.RTIQA_PG_POOL_MAX || 10),
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 5_000,

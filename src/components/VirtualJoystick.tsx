@@ -3,6 +3,7 @@ import { useCallback, useRef, useState } from 'react';
 interface VirtualJoystickProps {
   scale: number;
   opacity: number;
+  alignSide?: 'left' | 'right';
   onChange: (x: number, y: number, sprintLock: boolean) => void;
 }
 
@@ -10,11 +11,11 @@ const BASE_RADIUS = 52;
 const KNOB_MAX = 36;
 
 /**
- * Multi-touch-safe analog virtual joystick for mobile landscape gameplay.
+ * Multi-touch-safe analog virtual joystick for mobile portrait & landscape gameplay.
  * Captures its own pointer ID so the player can simultaneously drag the camera
  * with the right thumb and press ability/action buttons.
  */
-export function VirtualJoystick({ scale, opacity, onChange }: VirtualJoystickProps) {
+export function VirtualJoystick({ scale, opacity, alignSide = 'left', onChange }: VirtualJoystickProps) {
   const baseRef = useRef<HTMLDivElement | null>(null);
   const pointerIdRef = useRef<number | null>(null);
   const [knob, setKnob] = useState<{ x: number; y: number; active: boolean; sprint: boolean }>({
@@ -80,6 +81,7 @@ export function VirtualJoystick({ scale, opacity, onChange }: VirtualJoystickPro
     <div
       ref={baseRef}
       role="application"
+      data-testid="virtual-joystick"
       aria-label="Virtual movement joystick"
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
@@ -91,7 +93,9 @@ export function VirtualJoystick({ scale, opacity, onChange }: VirtualJoystickPro
         transform: `scale(${scale})`,
         opacity,
       }}
-      className={`pointer-events-auto relative origin-bottom-left touch-none rounded-full border-2 transition-colors ${
+      className={`pointer-events-auto relative touch-none rounded-full border-2 transition-colors ${
+        alignSide === 'right' ? 'origin-bottom-right' : 'origin-bottom-left'
+      } ${
         knob.sprint
           ? 'border-amber-400/80 bg-[#0b161c]/75'
           : knob.active

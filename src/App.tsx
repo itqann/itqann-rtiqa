@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CharacterStudioModal } from './components/CharacterStudioModal';
 import { FullMapModal } from './components/FullMapModal';
+import { GameLobby } from './components/GameLobby';
 import { GlobalHubModal } from './components/GlobalHubModal';
 import { InventoryDrawer } from './components/InventoryDrawer';
 import { LabPulseModal } from './components/LabPulseModal';
-import { MiniMap } from './components/MiniMap';
 import { PlayerHomeModal } from './components/PlayerHomeModal';
+import { PlayingHud } from './components/PlayingHud';
 import { PostLossCoachModal } from './components/PostLossCoachModal';
 import { ProgressionHubModal } from './components/ProgressionHubModal';
 import { SmartTutorDrawer } from './components/SmartTutorDrawer';
-import { PWAInstallButton } from './components/PWAInstallButton';
 import { ScientificAcademyModal } from './components/ScientificAcademyModal';
 import { ScientificDuelModal } from './components/ScientificDuelModal';
 import { OnboardingGuidedModal } from './components/OnboardingGuidedModal';
@@ -20,22 +20,21 @@ import {
 } from './components/DynamicLabEncounterModal';
 import { GrandAdventuresModal } from './components/GrandAdventuresModal';
 import { SettingsModal } from './components/SettingsModal';
-import { VirtualJoystick } from './components/VirtualJoystick';
 import { soundEngine } from './core/audio';
 import { DifficultyLevel } from './core/challenges';
+import { ServerConnectionState } from './core/deviceAndHudConfig';
 import { AppLang, LANG_META, translateUI } from './core/i18n';
 import {
   MultiplayerRoomInfo,
   OnlineAccount,
   onlineClient,
 } from './core/onlineClient';
+import { useDeviceProfile } from './hooks/useDeviceProfile';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import {
   computeLoadoutStats,
   ExplorerAppearance,
-  getCatalogItem,
   HomeThemeId,
-  MAP_DEFS,
   MapId,
   WeatherMode,
 } from './core/catalog';
@@ -45,7 +44,6 @@ import {
   MatchMode,
   MatchSnapshot,
   MatchSummary,
-  RESONANCE_META,
 } from './core/matchEngine';
 import {
   awardMysteryDiscovery,
@@ -69,15 +67,13 @@ import {
   toggleHomeFurniture,
   unlockBadges,
 } from './core/profileStore';
-import { DISCIPLINE_META, getZoneAt, ScientificDiscipline } from './core/scientificCombatEngine';
-import { getSuggestedComboPartners } from './core/combatMechanicsRegistry';
+import { ScientificDiscipline } from './core/scientificCombatEngine';
 import {
   getWorldEventById,
   selectActiveWorldEvent,
 } from './core/dynamicPhenomenaAndInventionEngine';
 import {
   getInventionDeployEffect,
-  getLiveCounterplayTip,
   InWorldRigDef,
   InWorldRigState,
 } from './core/inWorldSimulationEngine';
@@ -91,13 +87,10 @@ import {
   claimJourneyChapterReward,
   createInitialJourneyProgressState,
   evaluateLocationStepUpdates,
-  getAllJourneyChapters,
   getBuildingStationById,
-  getJourneyStageStatus,
   JourneyEventKind,
   JourneyProgressState,
   recordJourneyEvent,
-  selectActiveJourneyChapter,
 } from './core/livingWorldJourneyEngine';
 import {
   createInitialGrandAdventureProgress,
@@ -147,16 +140,17 @@ export default function App() {
   tutorOpenRef.current = tutorOpen;
   const [snapshot, setSnapshot] = useState<MatchSnapshot | null>(null);
   const [inviteCode] = useState(() => `RTQ-${Math.floor(1000 + Math.random() * 8999)}`);
-  const [copiedInvite, setCopiedInvite] = useState(false);
   const [lang, setLang] = useState<AppLang>(() => (profile.arabic ? 'ar' : 'en'));
   const [onlineAccount, setOnlineAccount] = useState<OnlineAccount | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
+  const [connectionState, setConnectionState] = useState<ServerConnectionState>(() =>
+    onlineClient.getConnectionState(),
+  );
   const [activeRoom, setActiveRoom] = useState<MultiplayerRoomInfo | null>(null);
   const [matchmakingQueued, setMatchmakingQueued] = useState(false);
   const [matchmakingQueueSize, setMatchmakingQueueSize] = useState(0);
   const [remoteToast, setRemoteToast] = useState<string | null>(null);
   const [syncResult, setSyncResult] = useState<{ verifiedXp?: number; ratingDelta?: number } | null>(null);
-  const [commsOpen, setCommsOpen] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [showCompetition, setShowCompetition] = useState(false);
   const [showDynamicLab, setShowDynamicLab] = useState(false);
@@ -201,9 +195,8 @@ export default function App() {
   });
   const [activeInventionIdx, setActiveInventionIdx] = useState(0);
   const [inventionCooldown, setInventionCooldown] = useState(0);
-  const [mobileHudMenuOpen, setMobileHudMenuOpen] = useState(false);
-  const [lobbyToolsOpen, setLobbyToolsOpen] = useState(false);
-  const [journeyDrawerOpen, setJourneyDrawerOpen] = useState(false);
+  const [touchCrouchActive, setTouchCrouchActive] = useState(false);
+  const [touchSprintActive, setTouchSprintActive] = useState(false);
   const [journeyProgress, setJourneyProgress] = useState<JourneyProgressState>(() => {
     try {
       const raw = window.localStorage.getItem('rtiqa_journey_progress_v1');
@@ -231,6 +224,7 @@ export default function App() {
   const deployInventionRef = useRef<() => void>(() => {});
   const rigSyncAtRef = useRef<number>(0);
   const resolvedIncidentsRef = useRef<Set<string>>(new Set());
+  const device = useDeviceProfile();
   const browserOnline = useOnlineStatus();
   const profileSyncTimerRef = useRef<number | null>(null);
 
@@ -251,7 +245,13 @@ export default function App() {
 
   useEffect(() => {
     soundEngine.setMuted(profile.audioMuted);
-  }, [profile.audioMuted]);
+    soundEngine.setMix({
+      master: profile.audioMaster ?? 0.8,
+      sfx: profile.audioSfx ?? 0.85,
+      music: profile.audioMusic ?? 0.55,
+      tutorVoice: profile.audioTutorVoice ?? 0.9,
+    });
+  }, [profile.audioMuted, profile.audioMaster, profile.audioSfx, profile.audioMusic, profile.audioTutorVoice]);
 
   // Keep 3D Home showcase, Knowledge Tree, Mystery Shrines, Vehicle Paint & MatchEngine trackers in sync
   useEffect(() => {
@@ -739,15 +739,35 @@ export default function App() {
         jump: false,
         crouch: false,
       };
+      setTouchCrouchActive(false);
+      setTouchSprintActive(false);
+    };
+
+    const flushProfileNow = () => {
+      try {
+        saveProfile(profileRef.current);
+      } catch {
+        // Best-effort flush during page teardown
+      }
     };
 
     const onVisibility = () => {
-      if (document.hidden) onBlur();
+      if (document.hidden) {
+        onBlur();
+        flushProfileNow();
+      }
+    };
+
+    const onOnline = () => {
+      void onlineClient.retryConnection();
     };
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
+    window.addEventListener('pagehide', flushProfileNow);
+    window.addEventListener('beforeunload', flushProfileNow);
+    window.addEventListener('online', onOnline);
     document.addEventListener('visibilitychange', onVisibility);
     (window as unknown as { __rtiqaPerf?: () => unknown }).__rtiqaPerf = () =>
       worldRef.current?.getPerfStats() ?? null;
@@ -762,7 +782,11 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
+      window.removeEventListener('pagehide', flushProfileNow);
+      window.removeEventListener('beforeunload', flushProfileNow);
+      window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisibility);
+      flushProfileNow();
       delete (window as unknown as { __rtiqaPerf?: () => unknown }).__rtiqaPerf;
       world.dispose();
       worldRef.current = null;
@@ -871,14 +895,17 @@ export default function App() {
       advanceJourneyEvent('home_checked');
     }
     setPanel('none');
-    setLobbyToolsOpen(false);
-    setMobileHudMenuOpen(false);
+    setTouchCrouchActive(false);
+    setTouchSprintActive(false);
     setActiveCoachReport(null);
     setDuelRivalId(null);
     setRecallStationId(null);
     setActiveNpcId(null);
     setSnapshot(m.getSnapshot(null));
   }, [advanceJourneyEvent]);
+
+  // Subscribe to structured server connection state (checking / online / offline_standalone / offline_unreachable)
+  useEffect(() => onlineClient.subscribeConnectionState(setConnectionState), []);
 
   // Connect real WebSocket multiplayer & global account session
   useEffect(() => {
@@ -1104,6 +1131,8 @@ export default function App() {
     m.setupMatch(selectedMode, profileRef.current.appearance, 'lobby', selectedMap);
     w.rebuildMatchEntities();
     setPanel('none');
+    setTouchCrouchActive(false);
+    setTouchSprintActive(false);
     setDuelRivalId(null);
     setRecallStationId(null);
     setSnapshot(m.getSnapshot(null));
@@ -1396,19 +1425,6 @@ export default function App() {
 
   deployInventionRef.current = handleDeployInvention;
 
-  const speakCounterplay = useCallback((text: string, isArabic: boolean) => {
-    try {
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-      window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = isArabic ? 'ar-SA' : 'en-US';
-      u.rate = 1.05;
-      window.speechSynthesis.speak(u);
-    } catch {
-      // ignore unsupported TTS
-    }
-  }, []);
-
   const handleDuelFinish = useCallback(
     (playerWon: boolean) => {
       const m = matchRef.current;
@@ -1614,6 +1630,19 @@ export default function App() {
 
   const setTouch = (key: 'sprint' | 'jump' | 'crouch', val: boolean) => {
     touchPadRef.current[key] = val;
+    if (key === 'crouch') {
+      setTouchCrouchActive(val);
+      if (val) {
+        touchPadRef.current.sprint = false;
+        setTouchSprintActive(false);
+      }
+    } else if (key === 'sprint') {
+      setTouchSprintActive(val);
+      if (val) {
+        touchPadRef.current.crouch = false;
+        setTouchCrouchActive(false);
+      }
+    }
   };
 
   const handleJoystickChange = useCallback((x: number, y: number, sprintLock: boolean) => {
@@ -1638,13 +1667,6 @@ export default function App() {
     }
   }, []);
 
-  const formatTimer = (sec: number) => {
-    const s = Math.max(0, Math.floor(sec));
-    const m = Math.floor(s / 60);
-    const r = s % 60;
-    return `${m}:${String(r).padStart(2, '0')}`;
-  };
-
   const getCompassInfo = () => {
     const yaw = worldRef.current?.getCameraYaw() ?? 0;
     const deg = ((Math.round((-yaw * 180) / Math.PI) % 360) + 360) % 360;
@@ -1663,7 +1685,6 @@ export default function App() {
   const rivalStats = duelRival
     ? computeLoadoutStats(duelRival.backpack, duelRival.tools)
     : null;
-  const bpDef = snapshot ? getCatalogItem(snapshot.player.backpack.itemId) : undefined;
 
   const syntheticRecallRival: ExplorerState | null = snapshot
     ? {
@@ -1673,10 +1694,6 @@ export default function App() {
         nameEn: 'Recall Station Gate',
       }
     : null;
-
-  const squadMembers = snapshot
-    ? snapshot.explorers.filter((e) => e.teamId === snapshot.player.teamId && !e.isPlayer)
-    : [];
 
   const modes: { id: MatchMode; ar: string; en: string; descAr: string; descEn: string }[] = [
     { id: 'solo', ar: 'فردي', en: 'Solo', descAr: '16 مستكشفًا', descEn: '16 Explorers' },
@@ -1702,1423 +1719,175 @@ export default function App() {
   ];
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-[#0b161c] text-[#eef5f4]">
+    <div className="relative h-[100dvh] w-screen select-none overflow-hidden bg-[#0b161c] text-[#eef5f4]">
       {/* Full-Viewport 3D WebGL World */}
-      <div ref={mountRef} className="absolute inset-0 cursor-grab active:cursor-grabbing" />
+      <div
+        ref={mountRef}
+        className="absolute inset-0 touch-none cursor-grab active:cursor-grabbing"
+      />
+
+      {/* Real startup loading indicator while 3D world compiles its first frame */}
+      {!snapshot && (
+        <div
+          data-testid="world-loading-overlay"
+          dir={arabic ? 'rtl' : 'ltr'}
+          className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-[#0b161c]"
+        >
+          <div className="flex items-center gap-3 rounded-xl border border-teal-400/35 bg-slate-900/90 px-5 py-3 shadow-lg">
+            <span className="h-3 w-3 animate-pulse rounded-full bg-teal-400" />
+            <span className="text-sm font-semibold text-teal-50">
+              {L('جاري تجهيز عالم رتقاء ثلاثي الأبعاد...', 'Preparing Rtiqa 3D World...')}
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* LOBBY — Sleek 3D Game Shell leaving Hero Pedestal unobstructed */}
       {snapshot && snapshot.phase === 'lobby' && (
-        <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between p-3 sm:p-5 [@media(max-height:520px)]:p-2.5">
-          {/* Top Bar */}
-          <div className="pointer-events-auto relative flex items-center justify-between gap-2">
-            <div className="flex items-center gap-3 rounded-lg border border-teal-300/25 bg-[#0b161c]/88 px-3.5 py-2 shadow-lg [@media(max-height:520px)]:px-2.5 [@media(max-height:520px)]:py-1.5">
-              <div>
-                <div className="text-base font-extrabold tracking-tight text-slate-50 sm:text-xl [@media(max-height:520px)]:text-sm">
-                  {L('رتقاء — المعركة المعرفية العالمية', 'Rtiqa World — Knowledge Arena')}
-                </div>
-                <div className="flex items-center gap-2 text-[11px] text-teal-300 font-mono-num">
-                  <span>
-                    {L(
-                      `المستوى ${profile.level} · الخبرة ${profile.practiceXp} · ${profile.coins} عملة · ${profile.gems} جواهر`,
-                      `Lv.${profile.level} · XP ${profile.practiceXp} · ${profile.coins} Coins · ${profile.gems} Gems`,
-                    )}
-                  </span>
-                  <span className="text-slate-600">·</span>
-                  <span className={wsConnected ? 'text-emerald-300' : 'text-amber-200'}>
-                    {wsConnected ? L('مباشر', 'Online') : L('اتصال...', 'Connecting...')}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="relative flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setPanel('academy')}
-                className="cursor-pointer rounded-lg border border-sky-400/70 bg-[#07141d]/95 px-3 py-2 text-xs font-bold text-sky-200 hover:bg-slate-800 [@media(max-height:520px)]:py-1.5"
-              >
-                {L('الأكاديمية', 'Academy')}
-              </button>
-              <button
-                type="button"
-                onClick={() => setPanel('studio')}
-                className="hidden cursor-pointer rounded-lg border border-slate-600/70 bg-[#0b161c]/88 px-3 py-2 text-xs font-semibold text-slate-100 hover:bg-slate-800 sm:inline-flex [@media(max-height:520px)]:py-1.5"
-              >
-                {L('الشخصية والمعدات', 'Customize')}
-              </button>
-              <button
-                type="button"
-                onClick={handleToggleAudio}
-                aria-label={profile.audioMuted ? 'SFX Off' : 'SFX On'}
-                className="cursor-pointer rounded-lg border border-slate-600/70 bg-[#0b161c]/88 px-2.5 py-2 text-xs font-semibold text-slate-100 hover:bg-slate-800 [@media(max-height:520px)]:py-1.5"
-              >
-                {profile.audioMuted ? '🔇' : '🔊'}
-              </button>
-              <button
-                type="button"
-                onClick={handleToggleLang}
-                className="cursor-pointer rounded-lg border border-slate-600/70 bg-[#0b161c]/88 px-2.5 py-2 text-xs font-semibold text-slate-100 hover:bg-slate-800 [@media(max-height:520px)]:py-1.5"
-              >
-                {lang.toUpperCase()}
-              </button>
-              <button
-                type="button"
-                onClick={() => setLobbyToolsOpen((v) => !v)}
-                aria-expanded={lobbyToolsOpen}
-                className="cursor-pointer rounded-lg border border-teal-400/50 bg-[#0b161c]/92 px-3 py-2 text-xs font-bold text-teal-200 hover:bg-slate-800 [@media(max-height:520px)]:py-1.5"
-              >
-                {lobbyToolsOpen ? L('إغلاق ✕', 'Close ✕') : L('الأنظمة ☰', 'Menu ☰')}
-              </button>
-
-              {lobbyToolsOpen && (
-                <div className="absolute top-12 end-0 z-30 grid w-[276px] grid-cols-2 gap-1.5 rounded-xl border border-teal-400/40 bg-[#071218]/96 p-2.5 shadow-2xl">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLobbyToolsOpen(false);
-                      setShowOnboarding(true);
-                    }}
-                    className="cursor-pointer rounded-lg border border-teal-300/70 bg-[#062428] px-2.5 py-2 text-start text-xs font-bold text-teal-100 hover:bg-[#0a363c]"
-                  >
-                    {L('جولة البداية 🤖', 'Guided Tour 🤖')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLobbyToolsOpen(false);
-                      setShowCompetition(true);
-                    }}
-                    className="cursor-pointer rounded-lg border border-amber-300/70 bg-[#241b07] px-2.5 py-2 text-start text-xs font-bold text-amber-100 hover:bg-[#362809]"
-                  >
-                    {L('منافسة علمية ⚡', 'Action Duel ⚡')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLobbyToolsOpen(false);
-                      setShowDynamicLab(true);
-                    }}
-                    className="cursor-pointer rounded-lg border border-emerald-300/70 bg-[#08261e] px-2.5 py-2 text-start text-xs font-bold text-emerald-100 hover:bg-[#0d3b2f]"
-                  >
-                    {L('مختبر ديناميكي 🧪', 'Dynamic Lab 🧪')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLobbyToolsOpen(false);
-                      setPanel('home');
-                    }}
-                    className="cursor-pointer rounded-lg border border-teal-400/50 bg-[#0b161c] px-2.5 py-2 text-start text-xs font-bold text-teal-200 hover:bg-slate-800"
-                  >
-                    {L('منزلي وغرفتي', 'My Home')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLobbyToolsOpen(false);
-                      setPanel('progression');
-                    }}
-                    className="cursor-pointer rounded-lg border border-violet-400/50 bg-[#0b161c] px-2.5 py-2 text-start text-xs font-bold text-violet-200 hover:bg-slate-800"
-                  >
-                    {L('المغامرات والمهارات', 'Adventures')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLobbyToolsOpen(false);
-                      setShowGrandAdventures(true);
-                    }}
-                    className="cursor-pointer rounded-lg border border-amber-300/60 bg-[#1a1608] px-2.5 py-2 text-start text-xs font-bold text-amber-200 hover:bg-[#2c240c]"
-                  >
-                    {L('الملاحم الكبرى 🧭', 'Grand Quests 🧭')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLobbyToolsOpen(false);
-                      setPanel('rankings');
-                    }}
-                    className="cursor-pointer rounded-lg border border-amber-400/50 bg-[#0b161c] px-2.5 py-2 text-start text-xs font-bold text-amber-200 hover:bg-slate-800"
-                  >
-                    {L('المركز العالمي', 'Global Hub')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLobbyToolsOpen(false);
-                      setPanel('studio');
-                    }}
-                    className="cursor-pointer rounded-lg border border-slate-600/70 bg-[#0b161c] px-2.5 py-2 text-start text-xs font-semibold text-slate-100 hover:bg-slate-800"
-                  >
-                    {L('الشخصية والمعدات', 'Customize')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLobbyToolsOpen(false);
-                      setPanel('settings');
-                    }}
-                    className="cursor-pointer rounded-lg border border-slate-600/70 bg-[#0b161c] px-2.5 py-2 text-start text-xs font-semibold text-slate-100 hover:bg-slate-800"
-                  >
-                    {L('الإعدادات', 'Settings')}
-                  </button>
-                  <div className="col-span-2 flex justify-end pt-1">
-                    <PWAInstallButton label={L('تثبيت التطبيق', 'Install App')} />
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Sleek Bottom Launch Bar leaving Hero Pedestal & Academy unobstructed */}
-          <div className="pointer-events-auto mx-auto flex w-full max-w-[1080px] flex-col gap-2 rounded-2xl border border-teal-300/25 bg-[#071218]/92 px-3.5 py-2.5 shadow-2xl [@media(max-height:520px)]:gap-1.5 [@media(max-height:520px)]:px-2.5 [@media(max-height:520px)]:py-2">
-            {/* Row 1: Map chips, Mode chips, Room code badge */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700/50 pb-2 [@media(max-height:520px)]:pb-1.5">
-              {/* Map Switcher Chips */}
-              <div className="flex flex-wrap items-center gap-1.5">
-                {MAP_DEFS.map((mp) => (
-                  <button
-                    key={mp.id}
-                    type="button"
-                    onClick={() => handleMapSelect(mp.id)}
-                    className={`cursor-pointer rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
-                      selectedMap === mp.id
-                        ? 'border-teal-400 bg-[#0c2d31] text-teal-100'
-                        : 'border-slate-700/80 bg-[#0b1822]/90 text-slate-300 hover:bg-slate-800'
-                    }`}
-                  >
-                    <span>{L(mp.nameAr, mp.nameEn)}</span>
-                    <span className="ms-1.5 text-[10px] font-normal text-teal-300/90 [@media(max-height:520px)]:hidden">
-                      {L(mp.biomeTagAr, mp.biomeTagEn)}
-                    </span>
-                  </button>
-                ))}
-              </div>
-
-              {/* Mode Selector Chips */}
-              <div className="flex flex-wrap items-center gap-1.5">
-                {modes.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setSelectedMode(m.id)}
-                    title={L(m.descAr, m.descEn)}
-                    className={`cursor-pointer rounded-lg border px-2.5 py-1 text-[11px] font-bold transition ${
-                      selectedMode === m.id
-                        ? 'border-amber-300/80 bg-[#241b07] text-amber-100'
-                        : 'border-slate-700/80 bg-[#0b1822]/90 text-slate-300 hover:bg-slate-800'
-                    }`}
-                  >
-                    {L(m.ar, m.en)}
-                  </button>
-                ))}
-              </div>
-
-              {/* Compact Room Invite Code */}
-              <div className="hidden items-center gap-1.5 rounded-lg border border-slate-700/70 bg-slate-900/85 px-2.5 py-1 sm:flex">
-                <span className="font-mono-num text-[11px] font-bold text-amber-300">
-                  {activeRoom ? activeRoom.code : inviteCode}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const code = activeRoom ? activeRoom.code : inviteCode;
-                    navigator.clipboard?.writeText(code).catch(() => {});
-                    setCopiedInvite(true);
-                    window.setTimeout(() => setCopiedInvite(false), 1800);
-                  }}
-                  className="cursor-pointer rounded bg-slate-700 px-1.5 py-0.5 text-[10px] font-semibold text-slate-100 hover:bg-teal-600"
-                >
-                  {copiedInvite ? L('تم', 'OK') : L('نسخ', 'Copy')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPanel('rankings')}
-                  className="cursor-pointer text-[10px] font-bold text-teal-300 hover:underline"
-                >
-                  {L('الغرف', 'Hub')}
-                </button>
-              </div>
-            </div>
-
-            {/* Row 2: Primary Launch CTAs + Hint */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="hidden items-center gap-3 text-[11px] text-slate-400 md:flex [@media(max-height:520px)]:hidden">
-                <span>{L('اسحب لتدوير الشخصية', 'Drag to rotate explorer')}</span>
-                <span className="text-slate-600">·</span>
-                <button
-                  type="button"
-                  onClick={handleRequestFullscreen}
-                  className="cursor-pointer font-semibold text-sky-300 hover:underline"
-                >
-                  {L('ملء الشاشة', 'Fullscreen')}
-                </button>
-              </div>
-
-              <div className="flex flex-1 flex-wrap items-center justify-end gap-2">
-                {selectedMode === 'explore' ? (
-                  <button
-                    type="button"
-                    disabled={!wsConnected}
-                    onClick={() => {
-                      onlineClient.joinQuickExplore(selectedMap, profile.appearance.jacketColor);
-                    }}
-                    className="cursor-pointer rounded-lg border border-emerald-400/50 bg-[#07211a] px-3 py-2 text-[11px] font-bold text-emerald-200 transition hover:bg-[#0d352a] disabled:opacity-40 [@media(max-height:520px)]:py-1.5"
-                  >
-                    {L('عالم مشترك (أونلاين)', 'Shared World')}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={!wsConnected}
-                    onClick={() => {
-                      if (matchmakingQueued) {
-                        onlineClient.leaveMatchmaking();
-                      } else {
-                        onlineClient.joinMatchmaking(selectedMode, selectedMap, profile.appearance.jacketColor);
-                      }
-                    }}
-                    className={`cursor-pointer rounded-lg border px-3 py-2 text-[11px] font-bold transition disabled:opacity-40 [@media(max-height:520px)]:py-1.5 ${
-                      matchmakingQueued
-                        ? 'border-amber-300 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
-                        : 'border-amber-400/50 bg-slate-900/80 text-amber-200 hover:bg-slate-800'
-                    }`}
-                  >
-                    {matchmakingQueued
-                      ? L(`جاري المطابقة (${matchmakingQueueSize}) · إلغاء`, `Searching (${matchmakingQueueSize}) · Cancel`)
-                      : L('مطابقة بالخادم', 'Server Match')}
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  data-start-journey="true"
-                  onClick={() => {
-                    setSelectedMode('explore');
-                    startMatch('explore', selectedMap, { spawnAtHome: true });
-                  }}
-                  className="cursor-pointer rounded-lg border border-amber-300/70 bg-amber-400 px-3.5 py-2 text-xs font-extrabold text-slate-950 shadow-lg transition hover:bg-amber-300 [@media(max-height:520px)]:py-1.5"
-                >
-                  {L('رحلة من منزلك 🏠', 'Start From Home 🏠')}
-                </button>
-
-                <button
-                  type="button"
-                  data-start="true"
-                  onClick={() => startMatch(selectedMode, selectedMap)}
-                  className="min-w-[140px] cursor-pointer rounded-lg bg-teal-400 px-5 py-2 text-sm font-extrabold text-slate-950 shadow-lg transition hover:bg-teal-300 active:bg-teal-200 [@media(max-height:520px)]:py-1.5"
-                >
-                  {selectedMode === 'explore'
-                    ? L('انطلق للاستكشاف', 'Start Exploring')
-                    : L('انطلق بالمركبة', 'Board Skyship')}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <GameLobby
+          profile={profile}
+          arabic={arabic}
+          lang={lang}
+          L={L}
+          device={device}
+          connectionState={connectionState}
+          wsConnected={wsConnected}
+          selectedMap={selectedMap}
+          selectedMode={selectedMode}
+          modes={modes}
+          activeRoom={activeRoom}
+          inviteCode={inviteCode}
+          matchmakingQueued={matchmakingQueued}
+          matchmakingQueueSize={matchmakingQueueSize}
+          onRetryConnection={() => {
+            void onlineClient.retryConnection();
+          }}
+          onMapSelect={handleMapSelect}
+          onModeSelect={setSelectedMode}
+          onOpenPanel={setPanel}
+          onOpenOnboarding={() => setShowOnboarding(true)}
+          onOpenCompetition={() => setShowCompetition(true)}
+          onOpenDynamicLab={() => setShowDynamicLab(true)}
+          onOpenGrandAdventures={() => setShowGrandAdventures(true)}
+          onToggleAudio={handleToggleAudio}
+          onToggleLang={handleToggleLang}
+          onRequestFullscreen={handleRequestFullscreen}
+          onStartFromHome={() => {
+            setSelectedMode('explore');
+            startMatch('explore', selectedMap, { spawnAtHome: true });
+          }}
+          onStartMatch={startMatch}
+          onQuickExploreOnline={() => {
+            onlineClient.joinQuickExplore(selectedMap, profile.appearance.jacketColor);
+          }}
+          onToggleMatchmaking={() => {
+            if (matchmakingQueued) {
+              onlineClient.leaveMatchmaking();
+            } else {
+              onlineClient.joinMatchmaking(selectedMode, selectedMap, profile.appearance.jacketColor);
+            }
+          }}
+        />
       )}
 
-      {/* AIRSHIP & SKYDIVING HUD */}
-      {snapshot && (snapshot.phase === 'airship' || snapshot.phase === 'skydiving') && (
-        <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between p-4">
-          <div className="pointer-events-auto flex items-start justify-between gap-3">
-            <div className="rounded-lg border border-sky-400/40 bg-[#0b161c]/90 px-4 py-2.5 shadow-lg">
-              <div className="text-sm font-extrabold text-sky-300">
-                {snapshot.phase === 'airship'
-                  ? L('المركبة الجوية — رتقاء سكاي شيب', 'Rtiqa Skyship Airborne')
-                  : snapshot.player.parachuteOpen
-                    ? L('هبوط بالمظلة العلمية', 'Parachute Glide')
-                    : L('سقوط حر فوق المدينة', 'Freefall Descent')}
-              </div>
-              <div className="mt-0.5 flex items-center gap-3 text-xs font-mono-num text-slate-200">
-                <span>
-                  {L('الارتفاع', 'ALT')} {Math.round(snapshot.player.y)}m
-                </span>
-                <span>
-                  {snapshot.phase === 'airship'
-                    ? `${Math.round(snapshot.airship.progress * 100)}%`
-                    : snapshot.player.parachuteOpen
-                      ? '19 km/h'
-                      : '44 km/h'}
-                </span>
-                <span>
-                  {L('المشاركون', 'Players')} {snapshot.aliveCount}
-                </span>
-              </div>
-            </div>
-            <MiniMap snapshot={snapshot} arabic={arabic} onOpenFullMap={() => setPanel('map')} />
-          </div>
-
-          <div className="pointer-events-auto mx-auto flex flex-col items-center gap-2 rounded-xl border border-sky-400/40 bg-[#0b161c]/92 px-6 py-4 shadow-2xl">
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setPanel('map')}
-                className="cursor-pointer rounded-lg border border-slate-500 bg-slate-800 px-4 py-2.5 text-xs font-bold text-slate-100 hover:bg-slate-700"
-              >
-                {L('حدد موقع الهبوط (M)', 'Mark Drop Pin (M)')}
-              </button>
-              {snapshot.phase === 'airship' ? (
-                <button
-                  type="button"
-                  onClick={() => worldRef.current?.jumpFromAirship()}
-                  className="cursor-pointer rounded-lg bg-amber-400 px-6 py-2.5 text-sm font-extrabold text-slate-950 hover:bg-amber-300"
-                >
-                  {L('اقفز الآن (Space)', 'Jump Now (Space)')}
-                </button>
-              ) : !snapshot.player.parachuteOpen ? (
-                <button
-                  type="button"
-                  onClick={() => worldRef.current?.deployParachute()}
-                  className="cursor-pointer rounded-lg bg-teal-400 px-6 py-2.5 text-sm font-extrabold text-slate-950 hover:bg-teal-300"
-                >
-                  {L('افتح المظلة (Space)', 'Open Parachute (Space)')}
-                </button>
-              ) : (
-                <span className="rounded-lg bg-teal-500/20 px-4 py-2 text-xs font-bold text-teal-200">
-                  {L('وجّه بـ WASD نحو السطح أو المبنى', 'Steer with WASD toward rooftops')}
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ACTIVE PLAYING HUD */}
-      {snapshot && snapshot.phase === 'playing' && (
-        <>
-          {/* Compact Top Status Bar */}
-          <div className="pointer-events-none absolute top-2 right-2 left-2 z-10 flex items-start justify-between gap-2 sm:top-3 sm:right-3 sm:left-3 sm:gap-3">
-            <div className="pointer-events-auto flex flex-col gap-1.5 sm:gap-2">
-              <div className="flex max-w-[92vw] items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-lg border border-teal-300/25 bg-[#071218]/92 px-2.5 py-1 text-[11px] shadow-lg sm:gap-2 sm:px-3 sm:py-1.5 sm:text-xs">
-                <span className="font-extrabold text-teal-300">
-                  {snapshot.mapId === 'island' ? L('أرخبيل الأفق', 'Archipelago') : L('رتقاء', 'Rtiqa')}
-                </span>
-                <span className="text-slate-600">·</span>
-                <span className="font-mono-num text-slate-100">{snapshot.aliveCount}</span>
-                {snapshot.mode !== 'explore' && (
-                  <>
-                    <span className="text-slate-600">·</span>
-                    <span className={`font-mono-num ${snapshot.zone.shrinking ? 'font-bold text-amber-300' : 'text-slate-300'}`}>
-                      {formatTimer(snapshot.zone.phaseTimer)}
-                    </span>
-                  </>
-                )}
-                <span className="text-slate-600">·</span>
-                <span className="font-mono-num text-amber-300">{snapshot.coinsInMatch}</span>
-                {snapshot.xpMultiplier > 1 && (
-                  <span className="font-mono-num font-bold text-emerald-300">×{snapshot.xpMultiplier}</span>
-                )}
-                {(() => {
-                  const zone = getZoneAt(snapshot.player.x, snapshot.player.z);
-                  return (
-                    <>
-                      <span className="hidden text-slate-600 sm:inline">·</span>
-                      <span className="hidden max-w-[140px] truncate font-bold sm:inline" style={{ color: zone.colorHex }}>
-                        {L(snapshot.regionNameAr, snapshot.regionNameEn)}
-                      </span>
-                    </>
-                  );
-                })()}
-                <span className="hidden text-slate-600 sm:inline">·</span>
-                <span
-                  className="hidden text-[11px] sm:inline"
-                  title={snapshot.isSafeZone ? L('منطقة آمنة', 'Safe Zone') : L('منافسون إقليميون', 'Rival Frontier')}
-                >
-                  {snapshot.isSafeZone ? '🛡' : '⚔'}
-                </span>
-              </div>
-              {/* Living World Journey Objective Tracker */}
-              {(() => {
-                const jStatus = getJourneyStageStatus(journeyProgress);
-                const st = jStatus.currentStage;
-                const distM = st
-                  ? Math.round(Math.hypot(snapshot.player.x - st.waypointX, snapshot.player.z - st.waypointZ))
-                  : 0;
-                return (
-                  <div className="relative flex flex-col gap-1">
-                    <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-amber-400/35 bg-[#071218]/92 px-2.5 py-1 text-[11px] shadow-md [@media(max-height:520px)]:py-0.5 [@media(max-height:520px)]:text-[10px]">
-                      <span className="font-mono-num font-extrabold text-amber-300">
-                        {jStatus.readyToClaim
-                          ? L('★ مكتمل', '★ DONE')
-                          : `${jStatus.currentIndex}/${jStatus.totalStages}`}
-                      </span>
-                      <span className="max-w-[230px] truncate font-bold text-slate-100 sm:max-w-[320px]">
-                        {jStatus.readyToClaim
-                          ? L(jStatus.chapter.titleAr, jStatus.chapter.titleEn)
-                          : st
-                            ? L(st.titleAr, st.titleEn)
-                            : L('الرحلة مكتملة', 'Journey Complete')}
-                      </span>
-                      {st && (
-                        <span className="font-mono-num text-[10px] text-teal-300">
-                          📍 {distM}m
-                        </span>
-                      )}
-                      {jStatus.readyToClaim ? (
-                        <button
-                          type="button"
-                          data-claim-journey="true"
-                          onClick={handleClaimJourneyReward}
-                          className="cursor-pointer rounded bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold text-slate-950 hover:bg-amber-300"
-                        >
-                          {L(`استلام +${jStatus.chapter.rewardXp} XP 🎁`, `Claim +${jStatus.chapter.rewardXp} XP 🎁`)}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setJourneyDrawerOpen((v) => !v)}
-                          className="cursor-pointer rounded border border-slate-600 bg-slate-800/80 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-slate-700"
-                        >
-                          {journeyDrawerOpen ? L('إخفاء', 'Hide') : L('الرحلة ▾', 'Guide ▾')}
-                        </button>
-                      )}
-                    </div>
-                    {journeyDrawerOpen && st && (
-                      <div className="max-w-[340px] rounded-lg border border-teal-400/35 bg-[#071218]/96 p-2.5 text-[11px] shadow-2xl">
-                        <div className="font-bold text-amber-200">
-                          {L(jStatus.chapter.titleAr, jStatus.chapter.titleEn)}
-                        </div>
-                        <p className="mt-1 text-[10px] leading-relaxed text-slate-300">
-                          {L(st.hintAr, st.hintEn)}
-                        </p>
-                        <div className="mt-2 flex flex-wrap gap-1">
-                          {getAllJourneyChapters().map((ch) => (
-                            <button
-                              key={ch.id}
-                              type="button"
-                              onClick={() => setJourneyProgress((prev) => selectActiveJourneyChapter(prev, ch.id))}
-                              className={`cursor-pointer rounded border px-1.5 py-0.5 text-[9px] font-bold ${
-                                ch.id === journeyProgress.activeChapterId
-                                  ? 'border-teal-400 bg-teal-500/20 text-teal-200'
-                                  : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-slate-200'
-                              }`}
-                            >
-                              {L(ch.titleAr, ch.titleEn)}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })()}
-              {/* Tactical Environment & Squad Synergy Context Strip */}
-              {(snapshot.environmentInfo.tagsEn.length > 0 || snapshot.squadSynergy.distinctRoles > 1) && (
-                <div className="hidden flex-wrap items-center gap-2 rounded border border-teal-400/25 bg-[#0b161c]/82 px-2.5 py-1 text-[10px] text-teal-200 shadow sm:flex [@media(max-height:520px)]:hidden">
-                  {snapshot.environmentInfo.tagsEn.length > 0 && (
-                    <span>{L(snapshot.environmentInfo.summaryAr, snapshot.environmentInfo.summaryEn)}</span>
-                  )}
-                  {snapshot.squadSynergy.distinctRoles > 1 && (
-                    <span className="text-sky-300">
-                      · {L(snapshot.squadSynergy.roleBadgeAr, snapshot.squadSynergy.roleBadgeEn)}
-                    </span>
-                  )}
-                </div>
-              )}
-
-              {/* Squad Status Strip */}
-              {squadMembers.length > 0 && (
-                <div className="flex flex-col gap-1">
-                  {squadMembers.map((m) => (
-                    <div
-                      key={m.id}
-                      className="flex w-[190px] items-center justify-between gap-2 rounded border border-slate-700/70 bg-[#0b161c]/88 px-2.5 py-1 text-[10px]"
-                    >
-                      <span className="truncate font-semibold text-slate-100">
-                        {L(m.nameAr, m.nameEn)}
-                      </span>
-                      <span
-                        className={`font-mono-num font-bold ${
-                          m.status === 'eliminated'
-                            ? 'text-rose-400'
-                            : m.status === 'downed'
-                              ? 'text-amber-300'
-                              : 'text-sky-300'
-                        }`}
-                      >
-                        {m.status === 'eliminated'
-                          ? L('مُستبعَد', 'OUT')
-                          : m.status === 'downed'
-                            ? L('يحتاج إنقاذ', 'DOWN')
-                            : `${Math.round(m.focus)}`}
-                      </span>
-                    </div>
-                  ))}
-                  {snapshot.hasEliminatedTeammate && (
-                    <div className="text-[10px] font-semibold text-emerald-300">
-                      {L(
-                        `الاستدعاء المتاح: ${snapshot.maxTeamRecalls - snapshot.teamRecallsUsed}/${snapshot.maxTeamRecalls} عند المحطة الخضراء`,
-                        `Recalls left: ${snapshot.maxTeamRecalls - snapshot.teamRecallsUsed}/${snapshot.maxTeamRecalls} at Recall Station`,
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="pointer-events-auto relative flex flex-col items-end gap-1.5 sm:gap-2">
-              {/* Mobile Compact Action Header (active on narrow viewports OR short landscape screens < 520px height) */}
-              <div className="flex items-center gap-1.5 sm:hidden [@media(max-height:520px)]:!flex">
-                {snapshot.mode === 'explore' && (
-                  <button
-                    type="button"
-                    onClick={() => worldRef.current?.triggerExploreSparring()}
-                    className={`cursor-pointer whitespace-nowrap rounded border px-2 py-1 text-[11px] font-bold transition ${
-                      snapshot.sparringActive
-                        ? 'border-amber-300 bg-amber-400 text-slate-950'
-                        : 'border-amber-400/60 bg-[#0b161c]/92 text-amber-200'
-                    }`}
-                  >
-                    {snapshot.sparringActive ? L('قتال نشط', 'Sparring') : L('قتال', 'Spar')}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setMobileHudMenuOpen((v) => !v)}
-                  aria-expanded={mobileHudMenuOpen}
-                  className="cursor-pointer whitespace-nowrap rounded border border-teal-400/50 bg-[#0b161c]/92 px-2.5 py-1 text-[11px] font-bold text-teal-200"
-                >
-                  {mobileHudMenuOpen ? L('إغلاق ✕', 'Close ✕') : L('القائمة ☰', 'Menu ☰')}
-                </button>
-                <button
-                  type="button"
-                  onClick={returnToLobby}
-                  className="cursor-pointer whitespace-nowrap rounded border border-slate-600/60 bg-[#0b161c]/92 px-2 py-1 text-[11px] font-semibold text-rose-200"
-                >
-                  {L('خروج', 'Lobby')}
-                </button>
-              </div>
-              {mobileHudMenuOpen && (
-                <div className="absolute top-9 end-0 z-30 grid max-h-[72vh] w-[260px] grid-cols-2 gap-1.5 overflow-y-auto rounded-xl border border-teal-400/40 bg-[#071218]/96 p-2.5 shadow-2xl">
-                  {activeRoom && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileHudMenuOpen(false);
-                        setCommsOpen((o) => !o);
-                      }}
-                      className="cursor-pointer rounded border border-sky-400/50 bg-[#0b161c] px-2 py-2 text-[11px] font-bold text-sky-200 hover:bg-slate-800"
-                    >
-                      {L('تواصل آمن', 'Comms')}
-                    </button>
-                  )}
-                  {snapshot.mode === 'explore' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileHudMenuOpen(false);
-                        worldRef.current?.triggerExploreSparring();
-                      }}
-                      className={`cursor-pointer rounded border px-2 py-2 text-[11px] font-bold transition ${
-                        snapshot.sparringActive
-                          ? 'border-amber-300 bg-amber-400 text-slate-950'
-                          : 'border-amber-400/60 bg-[#0b161c] text-amber-200 hover:bg-amber-500/25'
-                      }`}
-                    >
-                      {snapshot.sparringActive ? L('قتال نشط', 'Sparring') : L('تدريب قتال ذكي', 'Smart Spar')}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileHudMenuOpen(false);
-                      setShowCompetition(true);
-                    }}
-                    className="cursor-pointer rounded border border-amber-300/80 bg-[#241b07] px-2 py-2 text-[11px] font-bold text-amber-100 hover:bg-[#362809]"
-                  >
-                    {L('منافسة علمية ⚡', 'Action Duel ⚡')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileHudMenuOpen(false);
-                      setShowDynamicLab(true);
-                    }}
-                    className="cursor-pointer rounded border border-emerald-300/80 bg-[#08261e] px-2 py-2 text-[11px] font-bold text-emerald-100 hover:bg-[#0d3b2f]"
-                  >
-                    {L('مختبر 🧪', 'Lab 🧪')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileHudMenuOpen(false);
-                      setPanel('academy');
-                    }}
-                    className="cursor-pointer rounded border border-sky-400/60 bg-[#0b161c] px-2 py-2 text-[11px] font-bold text-sky-200 hover:bg-slate-800"
-                  >
-                    {L('التعليم والمواجهة', 'Academy')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileHudMenuOpen(false);
-                      setPanel('progression');
-                    }}
-                    className="cursor-pointer rounded border border-violet-400/50 bg-[#0b161c] px-2 py-2 text-[11px] font-bold text-violet-200 hover:bg-slate-800"
-                  >
-                    {L('المغامرات', 'Quests')}
-                  </button>
-                  <button
-                    type="button"
-                    data-open-grand-adventures="true"
-                    onClick={() => {
-                      setMobileHudMenuOpen(false);
-                      setShowGrandAdventures(true);
-                    }}
-                    className="cursor-pointer rounded border border-amber-300/60 bg-[#1a1608] px-2 py-2 text-[11px] font-bold text-amber-200 hover:bg-[#2c240c]"
-                  >
-                    {L('الملاحم الكبرى 🧭', 'Grand Quests 🧭')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileHudMenuOpen(false);
-                      setPanel('home');
-                    }}
-                    className="cursor-pointer rounded border border-teal-400/50 bg-[#0b161c] px-2 py-2 text-[11px] font-bold text-teal-200 hover:bg-slate-800"
-                  >
-                    {L('منزلي', 'Home')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      worldRef.current?.placePingAhead();
-                      const pl = matchRef.current?.getPlayer();
-                      if (pl) onlineClient.sendPing(pl.x, pl.z);
-                      setMobileHudMenuOpen(false);
-                    }}
-                    className="cursor-pointer rounded border border-amber-400/40 bg-[#0b161c] px-2 py-2 text-[11px] font-semibold text-amber-200 hover:bg-slate-800"
-                  >
-                    {L('إشارة (F)', 'Ping (F)')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleToggleAudio}
-                    className="cursor-pointer rounded border border-slate-600/60 bg-[#0b161c] px-2 py-2 text-[11px] font-semibold text-slate-100 hover:bg-slate-800"
-                  >
-                    {profile.audioMuted ? L('الصوت: مكتوم 🔇', 'Audio: Off 🔇') : L('الصوت: مفعّل 🔊', 'Audio: On 🔊')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileHudMenuOpen(false);
-                      setPanel('settings');
-                    }}
-                    className="cursor-pointer rounded border border-slate-600/60 bg-[#0b161c] px-2 py-2 text-[11px] font-semibold text-slate-100 hover:bg-slate-800"
-                  >
-                    {L('إعدادات', 'Settings')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileHudMenuOpen(false);
-                      returnToLobby();
-                    }}
-                    className="cursor-pointer rounded border border-rose-500/40 bg-[#1a0b0e] px-2 py-2 text-[11px] font-semibold text-rose-200 hover:bg-rose-950/60"
-                  >
-                    {L('خروج للردهة', 'Lobby')}
-                  </button>
-                </div>
-              )}
-
-              {/* Desktop Streamlined Toolbar: 4 quick buttons + Menu popover */}
-              <div className="hidden items-center justify-end gap-1.5 sm:flex [@media(max-height:520px)]:!hidden">
-                {activeRoom && (
-                  <div className="rounded border border-emerald-400/50 bg-emerald-950/70 px-2 py-1 text-[10px] font-bold text-emerald-200 font-mono-num">
-                    {activeRoom.code} · {activeRoom.playerCount}/{activeRoom.maxPlayers}
-                  </div>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setShowCompetition(true)}
-                  className="cursor-pointer rounded border border-amber-300/80 bg-[#241b07]/95 px-2.5 py-1.5 text-xs font-bold text-amber-100 hover:bg-[#362809]"
-                  title={L('ساحة المنافسات العلمية التفاعلية', 'Interactive Scientific Competition Arena')}
-                >
-                  {L('منافسة ⚡', 'Duel ⚡')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowDynamicLab(true)}
-                  className="cursor-pointer rounded border border-emerald-300/80 bg-[#08261e]/95 px-2.5 py-1.5 text-xs font-bold text-emerald-100 hover:bg-[#0d3b2f]"
-                  title={L('المختبر الديناميكي والاكتشافات العلمية', 'Dynamic Lab & Inventions')}
-                >
-                  {L('مختبر 🧪', 'Lab 🧪')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPanel('home')}
-                  className="cursor-pointer rounded border border-teal-400/50 bg-[#071218]/92 px-2.5 py-1.5 text-xs font-bold text-teal-200 hover:bg-slate-800"
-                  title={L('منزل المستكشف وغرفة الإنجازات', 'Explorer Home & Trophies')}
-                >
-                  {L('منزلي', 'Home')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    worldRef.current?.placePingAhead();
-                    const pl = matchRef.current?.getPlayer();
-                    if (pl) onlineClient.sendPing(pl.x, pl.z);
-                  }}
-                  className="cursor-pointer rounded border border-amber-400/40 bg-[#071218]/92 px-2.5 py-1.5 text-xs font-semibold text-amber-200 hover:bg-slate-800"
-                  title={L('إشارة فريق (F)', 'Team Ping (F)')}
-                >
-                  {L('إشارة', 'Ping')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMobileHudMenuOpen((v) => !v)}
-                  aria-expanded={mobileHudMenuOpen}
-                  className="cursor-pointer rounded border border-teal-400/50 bg-[#071218]/94 px-2.5 py-1.5 text-xs font-bold text-teal-100 hover:bg-slate-800"
-                >
-                  {mobileHudMenuOpen ? L('إغلاق ✕', 'Close ✕') : L('القائمة ☰', 'Menu ☰')}
-                </button>
-              </div>
-              <div className="origin-top-right [@media(max-height:520px)]:!hidden">
-                <MiniMap snapshot={snapshot} arabic={arabic} onOpenFullMap={() => setPanel('map')} />
-              </div>
-            </div>
-          </div>
-
-          {/* Crisp Top Compass Bar */}
-          <div className="pointer-events-none absolute top-[72px] left-1/2 z-10 hidden -translate-x-1/2 flex-col items-center gap-1 xl:flex [@media(max-height:520px)]:!hidden">
-            <div className="flex items-center gap-3 rounded-lg border border-teal-300/25 bg-[#071218]/92 px-4 py-1 text-[11px] font-mono-num shadow">
-              <span className="text-slate-500">·</span>
-              <span className="font-extrabold text-teal-300">{compass.label}</span>
-              <span className="font-bold text-slate-100">{String(compass.deg).padStart(3, '0')}°</span>
-              <span className="text-slate-500">·</span>
-              <span
-                className="text-[10px] font-bold"
-                style={{ color: RESONANCE_META[snapshot.player.resonance].color }}
-              >
-                {L(
-                  RESONANCE_META[snapshot.player.resonance].nameAr,
-                  RESONANCE_META[snapshot.player.resonance].nameEn,
-                )}
-              </span>
-            </div>
-            {snapshot.nearestRival && (
-              <div className="flex items-center gap-2 rounded-md border border-amber-400/35 bg-[#071218]/92 px-3 py-1 text-[10px] shadow">
-                <span className="font-bold text-slate-100">
-                  {L(snapshot.nearestRival.nameAr, snapshot.nearestRival.nameEn)}
-                </span>
-                <span className="font-mono-num text-slate-400">{snapshot.nearestRival.distance}m</span>
-                <span
-                  className="rounded px-1.5 py-0.5 text-[9px] font-bold text-slate-950"
-                  style={{ backgroundColor: RESONANCE_META[snapshot.nearestRival.resonance].color }}
-                >
-                  {L(
-                    RESONANCE_META[snapshot.nearestRival.resonance].nameAr,
-                    RESONANCE_META[snapshot.nearestRival.resonance].nameEn,
-                  )}
-                </span>
-                <div className="h-1.5 w-14 overflow-hidden rounded-full bg-slate-800">
-                  <div
-                    className="h-full bg-amber-400"
-                    style={{
-                      width: `${Math.max(0, Math.min(100, (snapshot.nearestRival.focus / Math.max(1, snapshot.nearestRival.maxFocus)) * 100))}%`,
-                    }}
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Floating Combat Callout & Synergy Combo Toast */}
-          {snapshot.activeComboBanner && (
-            <div className="pointer-events-none absolute top-[18%] left-1/2 z-20 -translate-x-1/2">
-              <div className="rounded-lg border border-amber-300 bg-[#1a1608]/95 px-4 py-1.5 text-sm font-extrabold text-amber-200 shadow-2xl">
-                {L(snapshot.activeComboBanner.textAr, snapshot.activeComboBanner.textEn)}
-              </div>
-            </div>
-          )}
-          {snapshot.combatCallout && (
-            <div className="pointer-events-none absolute top-[24%] left-1/2 z-20 -translate-x-1/2">
-              <div
-                className="rounded-lg border px-4 py-1.5 text-sm font-extrabold tracking-wide shadow-2xl animate-bounce"
-                style={{
-                  borderColor: snapshot.combatCallout.color,
-                  backgroundColor: 'rgba(11, 22, 28, 0.92)',
-                  color: snapshot.combatCallout.color,
-                }}
-              >
-                {L(snapshot.combatCallout.textAr, snapshot.combatCallout.textEn)}
-              </div>
-            </div>
-          )}
-
-          {/* Event Ticker — safely centered below top bar & compass so nothing overlaps */}
-          <div className="pointer-events-none absolute top-[134px] left-1/2 z-10 hidden w-full max-w-[440px] -translate-x-1/2 flex-col items-center gap-1 px-3 sm:flex [@media(max-height:520px)]:!hidden">
-            {snapshot.events.slice(0, 2).map((ev) => (
-              <div
-                key={ev.id}
-                className={`rounded border px-3 py-1 text-center text-[11px] font-medium shadow ${
-                  ev.kind === 'treasure'
-                    ? 'border-amber-400/50 bg-[#1a1608]/92 text-amber-200'
-                    : ev.kind === 'recall'
-                      ? 'border-emerald-400/50 bg-[#061f16]/92 text-emerald-200'
-                      : ev.kind === 'zone'
-                        ? 'border-teal-400/50 bg-[#071f1d]/92 text-teal-200'
-                        : 'border-slate-600/50 bg-[#071218]/92 text-slate-100'
-                }`}
-              >
-                {L(ev.textAr, ev.textEn)}
-              </div>
-            ))}
-          </div>
-
-          {/* Bottom HUD Dock: Analog Virtual Joystick, Abilities, Science Controls & Mobile Action Cluster */}
-          <div
-            className={`pointer-events-none absolute right-2 bottom-2 left-2 z-10 flex items-end justify-between gap-1.5 sm:right-3 sm:bottom-3 sm:left-3 sm:gap-2 ${
-              profile.touchHandedness === 'left' ? 'flex-row-reverse' : ''
-            }`}
-          >
-            {/* Multi-Touch Analog Virtual Joystick */}
-            <div className="flex shrink-0 origin-bottom flex-col items-start gap-1 max-sm:scale-90 [@media(max-height:520px)]:scale-75">
-              {snapshot.canCraftItemId && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    matchRef.current?.craftCombine(snapshot.canCraftItemId!);
-                    refreshSnap();
-                  }}
-                  className="pointer-events-auto cursor-pointer rounded-lg border border-amber-300 bg-amber-500/95 px-2.5 py-1 text-[10px] font-extrabold text-slate-950 shadow hover:bg-amber-400"
-                >
-                  {L('دمج وترقية فورية ⚡', 'Quick Craft ⚡')}
-                </button>
-              )}
-              <div className="hidden max-lg:flex [@media(pointer:coarse)]:flex">
-                <VirtualJoystick
-                  scale={profile.touchScale}
-                  opacity={profile.touchOpacity}
-                  onChange={handleJoystickChange}
-                />
-              </div>
-            </div>
-
-            {/* Center Real-Time Scientific Ability Hotbar + Focus/Shield Bars */}
-            <div className="pointer-events-auto mx-auto flex min-w-0 flex-1 flex-col items-center gap-1 rounded-xl border border-teal-300/25 bg-[#071218]/94 px-2 py-1.5 shadow-xl sm:flex-initial sm:max-w-[82vw] sm:gap-1.5 sm:px-3 sm:py-2 [@media(max-height:520px)]:flex-1 [@media(max-height:520px)]:max-w-[60vw] [@media(max-height:520px)]:gap-1 [@media(max-height:520px)]:px-2 [@media(max-height:520px)]:py-1">
-              {/* Shield & Focus Bars */}
-              <div className="w-full min-w-0 space-y-1 sm:min-w-[260px]">
-                <div className="flex items-center justify-between gap-2 text-[10px] font-mono-num">
-                  <span className="whitespace-nowrap font-semibold text-sky-300">
-                    {L('درع', 'SHD')} {Math.round(snapshot.player.shield)}/{snapshot.player.maxShield}
-                  </span>
-                  <span className="hidden truncate font-semibold text-slate-300 sm:inline">
-                    {bpDef ? L(bpDef.nameAr, bpDef.nameEn) : ''}
-                    {snapshot.player.swimming ? ` · ${L('سباحة', 'Swim')}` : ''}
-                    {snapshot.player.crouching ? ` · ${L('انحناء', 'Crouch')}` : ''}
-                    {worldRef.current?.isPlayerClimbing() ? ` · ${L('تسلق', 'Climb')}` : ''}
-                  </span>
-                  <span className="whitespace-nowrap font-semibold text-teal-300">
-                    {L('تركيز', 'FOC')} {Math.round(snapshot.player.focus)}/{snapshot.player.maxFocus}
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
-                    <div
-                      className="h-full bg-sky-400 transition-all duration-150"
-                      style={{
-                        width: `${Math.max(0, Math.min(100, (snapshot.player.shield / Math.max(1, snapshot.player.maxShield)) * 100))}%`,
-                      }}
-                    />
-                  </div>
-                  <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
-                    <div
-                      className={`h-full transition-all duration-150 ${snapshot.player.focus < 30 ? 'bg-amber-400' : 'bg-teal-400'}`}
-                      style={{
-                        width: `${Math.max(0, Math.min(100, (snapshot.player.focus / Math.max(1, snapshot.player.maxFocus)) * 100))}%`,
-                      }}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Floating Live In-World 3D Physics Rig Controller (no full-screen modal!) */}
-              {nearbyRig && (
-                <div className="mb-0.5 flex w-full flex-col gap-1 rounded-lg border border-emerald-400/50 bg-[#040e15]/95 px-2.5 py-1.5 text-[11px] shadow-xl max-sm:fixed max-sm:inset-x-2 max-sm:bottom-[88px] max-sm:z-20 max-sm:w-auto sm:mb-1 sm:gap-1.5 sm:px-3 sm:py-2 [@media(max-height:520px)]:py-1">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className="inline-block h-2.5 w-2.5 rounded-full"
-                        style={{
-                          backgroundColor: `#${nearbyRig.state.colorHex.toString(16).padStart(6, '0')}`,
-                        }}
-                      />
-                      <span className="font-extrabold text-emerald-200">
-                        {L(nearbyRig.def.titleAr, nearbyRig.def.titleEn)}
-                      </span>
-                      {calibratedRigIds.includes(nearbyRig.def.id) && (
-                        <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 text-[9px] font-bold text-emerald-200">
-                          {L('معاير ✓', 'Locked ✓')}
-                        </span>
-                      )}
-                    </div>
-                    <span className="font-mono-num font-bold text-sky-200">
-                      {nearbyRig.state.value}
-                      {nearbyRig.def.unit} → {nearbyRig.state.computedDisplay}
-                    </span>
-                  </div>
-                  <div className="text-[10px] text-slate-300 [@media(max-height:520px)]:hidden">
-                    {L(nearbyRig.def.promptAr, nearbyRig.def.promptEn)}
-                  </div>
-                  <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
-                    <input
-                      type="range"
-                      aria-label={L(nearbyRig.def.titleAr, nearbyRig.def.titleEn)}
-                      min={nearbyRig.def.minVal}
-                      max={nearbyRig.def.maxVal}
-                      step={nearbyRig.def.step}
-                      value={nearbyRig.state.value}
-                      onChange={(e) => handleAdjustInWorldRig(nearbyRig.def.id, Number(e.target.value))}
-                      className="h-2 w-full flex-1 cursor-pointer accent-emerald-400"
-                    />
-                    <span
-                      className={`text-[10px] font-bold sm:shrink-0 [@media(max-height:520px)]:hidden ${
-                        nearbyRig.state.calibrated
-                          ? 'text-emerald-300'
-                          : nearbyRig.state.overloaded
-                            ? 'text-rose-300'
-                            : 'text-sky-200'
-                      }`}
-                    >
-                      {L(nearbyRig.state.readoutAr, nearbyRig.state.readoutEn)}
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {/* Active Synergy Combo Hint + Live Tactical Counterplay Coach */}
-              {(() => {
-                const partners = getSuggestedComboPartners(snapshot.activeDiscipline);
-                const rivalRes = snapshot.nearestRival?.resonance;
-                const rivalDisc: ScientificDiscipline | null =
-                  rivalRes === 'optics'
-                    ? 'optics'
-                    : rivalRes === 'energy'
-                      ? 'electricity'
-                      : rivalRes === 'physics'
-                        ? 'mechanics'
-                        : null;
-                const tip = rivalDisc
-                  ? getLiveCounterplayTip(snapshot.activeDiscipline, rivalDisc, activeWorldEventId)
-                  : null;
-                const hasSynergy = (snapshot.appliedSynergy?.activeCount ?? 0) > 0;
-                if (partners.length === 0 && !tip && !hasSynergy) return null;
-                const p0 = partners[0];
-                const actMeta = DISCIPLINE_META[snapshot.activeDiscipline];
-                const partMeta = p0 ? DISCIPLINE_META[p0.partnerDiscipline] : null;
-                return (
-                  <div className="flex w-full flex-wrap items-center justify-center gap-1.5 sm:gap-2 [@media(max-height:520px)]:hidden">
-                    {hasSynergy && (
-                      <div
-                        className="flex items-center gap-1 rounded-md border border-emerald-400/35 bg-[#062119]/95 px-2 py-0.5 text-[10px] font-bold text-emerald-200"
-                        title={L(snapshot.appliedSynergy.summaryAr, snapshot.appliedSynergy.summaryEn)}
-                      >
-                        <span>🧪</span>
-                        <span>{L(snapshot.appliedSynergy.tierLabelAr, snapshot.appliedSynergy.tierLabelEn)}</span>
-                        <span className="font-mono-num text-emerald-300">
-                          +{Math.round(snapshot.appliedSynergy.powerBonusRatio * 100)}%
-                        </span>
-                      </div>
-                    )}
-                    {p0 && partMeta && (
-                      <div className="hidden items-center gap-1.5 rounded-md border border-teal-500/25 bg-[#0a1d27]/95 px-2 py-0.5 text-[10px] text-teal-200 sm:flex">
-                        <span className="font-bold text-amber-300">T{snapshot.abilityTier.tier}</span>
-                        <span className="text-slate-500">·</span>
-                        <span>{L('دمج:', 'Combo:')}</span>
-                        <span style={{ color: actMeta.colorHex }}>{actMeta.shortIcon}</span>
-                        <span>+</span>
-                        <span style={{ color: partMeta.colorHex }}>{partMeta.shortIcon}</span>
-                        <span className="font-bold text-slate-100">{L(p0.combo.nameAr, p0.combo.nameEn)}</span>
-                      </div>
-                    )}
-                    {tip && (
-                      <div
-                        className={`flex max-w-full items-center gap-1.5 rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
-                          tip.playerHasAdvantage
-                            ? 'border-emerald-400/45 bg-[#062119]/95 text-emerald-200'
-                            : 'border-amber-400/45 bg-[#221706]/95 text-amber-200'
-                        }`}
-                      >
-                        <span className="truncate">{L(tip.tipAr, tip.tipEn)}</span>
-                        <button
-                          type="button"
-                          onClick={() => speakCounterplay(lang === 'ar' ? tip.voiceAr : tip.voiceEn, lang === 'ar')}
-                          aria-label={L('نطق التلميح التكتيكي', 'Speak Tactical Hint')}
-                          className="shrink-0 cursor-pointer rounded bg-white/10 px-1 text-[9px] hover:bg-white/20"
-                          title={L('نطق التلميح التكتيكي', 'Speak Tactical Hint')}
-                        >
-                          🔊
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })()}
-
-              {/* 4 Real-Time Scientific Ability Slots (1–4) — horizontal scroll on mobile so it never crowds joystick */}
-              <div className="flex w-full flex-nowrap items-center justify-start gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap sm:justify-center sm:overflow-visible sm:pb-0 [@media(max-height:520px)]:!flex-nowrap [@media(max-height:520px)]:!justify-start [@media(max-height:520px)]:!overflow-x-auto [@media(max-height:520px)]:!pb-0.5">
-                {abilities.map((ab) => {
-                  const cd = snapshot.player.abilityCooldowns[ab.slot - 1];
-                  const ready = cd <= 0;
-                  return (
-                    <button
-                      key={ab.slot}
-                      type="button"
-                      disabled={!ready}
-                      onClick={() => {
-                        worldRef.current?.fireAbility(ab.slot);
-                        onlineClient.castServerAbility(
-                          ab.slot,
-                          undefined,
-                          ab.slot === 1 ? snapshot.activeDiscipline : undefined,
-                        );
-                      }}
-                      className={`relative shrink-0 cursor-pointer whitespace-nowrap rounded-lg border px-2 py-1.5 text-[11px] font-bold transition sm:px-2.5 ${
-                        ready ? ab.color + ' hover:brightness-125' : 'border-slate-700 bg-slate-900 text-slate-500'
-                      }`}
-                    >
-                      <span className="font-mono-num me-1 opacity-75">[{ab.key}]</span>
-                      {L(ab.ar, ab.en)}
-                      {!ready && <span className="font-mono-num ms-1 text-amber-300">{cd.toFixed(1)}s</span>}
-                    </button>
-                  );
-                })}
-                {/* Active Scientific Tool & Discipline Switcher (Tab) */}
-                {(() => {
-                  const tools = snapshot.player.tools;
-                  const activeItem = tools[Math.min(tools.length - 1, snapshot.activeToolIndex)];
-                  const itemDef = activeItem ? getCatalogItem(activeItem.itemId) : null;
-                  const discMeta = DISCIPLINE_META[snapshot.activeDiscipline];
-                  return (
-                    <button
-                      type="button"
-                      onClick={() => worldRef.current?.cycleActiveTool(1)}
-                      className="shrink-0 cursor-pointer whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition hover:brightness-125"
-                      style={{
-                        borderColor: discMeta.colorHex,
-                        backgroundColor: 'rgba(11, 22, 28, 0.92)',
-                        color: discMeta.colorHex,
-                      }}
-                      title={L('تبديل الأداة العلمية والتخصص القتالي (Tab)', 'Switch Active Tool & Discipline (Tab)')}
-                    >
-                      [Tab] {discMeta.shortIcon}{' '}
-                      {itemDef ? L(itemDef.nameAr, itemDef.nameEn) : L(discMeta.nameAr, discMeta.nameEn)}
-                    </button>
-                  );
-                })()}
-                {/* Active Discipline Resonance Switcher (Q) */}
-                <button
-                  type="button"
-                  onClick={() => worldRef.current?.cycleResonance()}
-                  className="shrink-0 cursor-pointer whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition hover:brightness-125"
-                  style={{
-                    borderColor: RESONANCE_META[snapshot.player.resonance].color,
-                    backgroundColor: 'rgba(11, 22, 28, 0.92)',
-                    color: RESONANCE_META[snapshot.player.resonance].color,
-                  }}
-                  title={L('تبديل التناغم العلمي (Q)', 'Switch Resonance (Q)')}
-                >
-                  [Q] {L(RESONANCE_META[snapshot.player.resonance].nameAr, RESONANCE_META[snapshot.player.resonance].nameEn)}
-                </button>
-
-                {/* Field Lab Calibration (T) */}
-                <button
-                  type="button"
-                  disabled={snapshot.labCooldown > 0}
-                  onClick={() => setLabOpen(true)}
-                  className={`shrink-0 cursor-pointer whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
-                    snapshot.overchargeTimer > 0
-                      ? 'border-amber-300 bg-amber-500/25 text-amber-200'
-                      : snapshot.labCooldown > 0
-                        ? 'border-slate-700 bg-slate-900 text-slate-500'
-                        : 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/35'
-                  }`}
-                  title={L('معايرة علمية ميدانية (T)', 'Field Lab Calibration (T)')}
-                >
-                  [T]{' '}
-                  {snapshot.overchargeTimer > 0
-                    ? `${Math.ceil(snapshot.overchargeTimer)}s ×1.45`
-                    : snapshot.labCooldown > 0
-                      ? `${Math.ceil(snapshot.labCooldown)}s`
-                      : L('معايرة', 'Lab')}
-                </button>
-
-                {/* Smart Tutor Companion (B) */}
-                <button
-                  type="button"
-                  data-testid="hud-smart-tutor-btn"
-                  onClick={() => setTutorOpen((v) => !v)}
-                  className={`shrink-0 cursor-pointer whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
-                    tutorOpen
-                      ? 'border-sky-300 bg-sky-500/35 text-white'
-                      : 'border-sky-400/55 bg-sky-500/15 text-sky-100 hover:bg-sky-500/30'
-                  }`}
-                  title={L('المعلم الذكي — رافق (B)', 'Rafeq Smart Tutor (B)')}
-                >
-                  🎓 [B] {L('رافق', 'Tutor')}
-                </button>
-
-                {/* Eureka Pulse / Innovation Gauge (R) */}
-                <button
-                  type="button"
-                  disabled={snapshot.innovationGauge < 100}
-                  onClick={() => worldRef.current?.triggerEurekaPulse()}
-                  className={`shrink-0 cursor-pointer whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-[11px] font-extrabold transition font-mono-num ${
-                    snapshot.innovationGauge >= 100
-                      ? 'border-amber-300 bg-amber-400 text-slate-950 shadow-lg hover:bg-amber-300'
-                      : 'border-slate-700 bg-slate-900 text-slate-300'
-                  }`}
-                  title={L('نبضة الإلهام (R)', 'Eureka Pulse (R)')}
-                >
-                  [R] {snapshot.innovationGauge >= 100 ? L('إلهام!', 'EUREKA!') : `${snapshot.innovationGauge}%`}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    matchRef.current?.useConsumable('shield-cell');
-                    refreshSnap();
-                  }}
-                  disabled={snapshot.player.shieldCells <= 0 || snapshot.player.shield >= snapshot.player.maxShield}
-                  className="shrink-0 cursor-pointer whitespace-nowrap rounded border border-sky-400/40 bg-slate-800 px-2 py-1.5 text-[10px] font-bold text-sky-200 hover:bg-slate-700 disabled:opacity-40 font-mono-num"
-                  title={L('استخدام خلية درع', 'Use Shield Cell')}
-                >
-                  🛡×{snapshot.player.shieldCells}
-                </button>
-                {(() => {
-                  const dodgeCd = snapshot.player.dodgeCooldown ?? 0;
-                  const dodgeReady = dodgeCd <= 0;
-                  return (
-                    <button
-                      type="button"
-                      disabled={!dodgeReady}
-                      onClick={() => {
-                        if (worldRef.current?.performDodge()) onlineClient.castServerDodge();
-                      }}
-                      className={`shrink-0 cursor-pointer whitespace-nowrap rounded border px-2.5 py-1.5 text-[11px] font-bold font-mono-num transition ${
-                        dodgeReady
-                          ? 'border-emerald-400/50 bg-emerald-900/60 text-emerald-100 hover:bg-emerald-800'
-                          : 'border-slate-700 bg-slate-900 text-slate-400'
-                      }`}
-                      title={L('مراوغة سريعة مع حماية لحظية (C)', 'Quick Evade Dodge with I-Frames (C)')}
-                    >
-                      [C] {dodgeReady ? L('مراوغة', 'Dodge') : `${dodgeCd.toFixed(1)}s`}
-                    </button>
-                  );
-                })()}
-                {dynamicMetrics.discoveredInventions.length > 0 && (() => {
-                  const invId =
-                    dynamicMetrics.discoveredInventions[
-                      activeInventionIdx % dynamicMetrics.discoveredInventions.length
-                    ];
-                  const fx = getInventionDeployEffect(invId);
-                  if (!fx) return null;
-                  const ready = inventionCooldown <= 0;
-                  return (
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        disabled={!ready}
-                        onClick={handleDeployInvention}
-                        className={`cursor-pointer whitespace-nowrap rounded border px-2.5 py-1.5 text-[11px] font-extrabold transition ${
-                          ready
-                            ? 'border-amber-300/75 bg-amber-500/25 text-amber-100 hover:bg-amber-500/40'
-                            : 'border-slate-700 bg-slate-900 text-slate-500'
-                        }`}
-                        title={L(`تفعيل ${fx.nameAr} (X)`, `Deploy ${fx.nameEn} (X)`)}
-                      >
-                        [X] {fx.icon} {ready ? L(fx.nameAr, fx.nameEn) : `${inventionCooldown.toFixed(1)}s`}
-                      </button>
-                      {dynamicMetrics.discoveredInventions.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setActiveInventionIdx((i) => (i + 1) % dynamicMetrics.discoveredInventions.length)
-                          }
-                          className="cursor-pointer rounded border border-slate-600 bg-slate-800 px-1.5 py-1.5 text-[10px] font-bold text-slate-200 hover:bg-slate-700"
-                          title={L('تبديل الاختراع الميداني', 'Cycle Active Invention')}
-                        >
-                          ⇄
-                        </button>
-                      )}
-                    </div>
-                  );
-                })()}
-                <button
-                  type="button"
-                  onClick={() => setPanel('inventory')}
-                  className="shrink-0 cursor-pointer whitespace-nowrap rounded bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-100 hover:bg-slate-700"
-                >
-                  {L(`الحقيبة (${snapshot.player.tools.length})`, `Bag (${snapshot.player.tools.length})`)}
-                </button>
-                {(snapshot.nearbyVehicleId || snapshot.player.inVehicleId) && (
-                  <div className="flex shrink-0 items-center gap-1">
-                    {snapshot.player.inVehicleId && (
-                      <button
-                        type="button"
-                        onClick={() => worldRef.current?.soundVehicleHorn()}
-                        className="cursor-pointer whitespace-nowrap rounded border border-amber-300/60 bg-amber-600/90 px-2 py-1.5 text-[11px] font-bold text-slate-950 hover:bg-amber-500"
-                        title={L('بوق المركبة والتفاعل مع السكان (H)', 'Vehicle Horn & Citizen Wave (H)')}
-                      >
-                        🔊 {L('بوق (H)', 'Horn (H)')}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        worldRef.current?.toggleVehicle();
-                        refreshSnap();
-                      }}
-                      className="cursor-pointer whitespace-nowrap rounded bg-sky-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-sky-500"
-                    >
-                      {snapshot.player.inVehicleId
-                        ? L('ترجل (V)', 'Exit (V)')
-                        : snapshot.nearbyVehicleId === 'sky-train'
-                          ? L('ركوب القطار (V)', 'Board Train (V)')
-                          : snapshot.nearbyVehicleId?.startsWith('bus-')
-                            ? L('ركوب الحافلة المدرسية (V)', 'Board School Bus (V)')
-                            : L('قيادة (V)', 'Drive (V)')}
-                    </button>
-                  </div>
-                )}
-                {nearbyProp && (
-                  <button
-                    type="button"
-                    onClick={() => worldRef.current?.toggleNearbyWorldProp()}
-                    className="shrink-0 cursor-pointer whitespace-nowrap rounded border border-amber-300/60 bg-amber-900/60 px-2.5 py-1.5 text-[11px] font-bold text-amber-100 hover:bg-amber-800"
-                    title={L(nearbyProp.labelAr, nearbyProp.labelEn)}
-                  >
-                    [O] {L(nearbyProp.labelAr, nearbyProp.labelEn)}
-                  </button>
-                )}
-              </div>
-              {commsOpen && activeRoom && (
-                <div className="flex flex-wrap items-center justify-center gap-1 border-t border-slate-700/60 pt-1.5">
-                  {[
-                    { id: 'hello', ar: 'مرحبًا!', en: 'Hello!' },
-                    { id: 'lets_go', ar: 'للأكاديمية!', en: 'To Academy!' },
-                    { id: 'need_shield', ar: 'أحتاج درعًا', en: 'Need Shield' },
-                    { id: 'help_revive', ar: 'سأنقذك', en: 'Reviving' },
-                    { id: 'airdrop', ar: 'إمداد جوي', en: 'Airdrop' },
-                    { id: 'gg', ar: 'مواجهة رائعة', en: 'Great Duel' },
-                  ].map((pr) => (
-                    <button
-                      key={pr.id}
-                      type="button"
-                      onClick={() => {
-                        onlineClient.sendPresetMessage(pr.id);
-                        setCommsOpen(false);
-                      }}
-                      className="cursor-pointer rounded border border-teal-400/40 bg-slate-900 px-2 py-1 text-[10px] font-bold text-teal-200 hover:bg-teal-600/30"
-                    >
-                      {L(pr.ar, pr.en)}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Right Context Actions (Interact / Carry / Mobile Jump/Crouch) */}
-            <div className="pointer-events-auto flex max-w-[108px] shrink-0 origin-bottom flex-col items-end gap-1 sm:max-w-none sm:gap-1.5 [@media(max-height:520px)]:max-w-[140px] [@media(max-height:520px)]:scale-90">
-              {(snapshot.player.carryingTeammateId || snapshot.nearbyInteract?.kind === 'rescue') && (
-                <button
-                  type="button"
-                  onClick={() => worldRef.current?.toggleCarry()}
-                  className="cursor-pointer rounded-lg border border-indigo-300/60 bg-indigo-600/90 px-2 py-1.5 text-center text-[10px] font-bold text-white shadow hover:bg-indigo-500 sm:px-3.5 sm:py-2 sm:text-xs"
-                >
-                  {snapshot.player.carryingTeammateId
-                    ? L('إنزال الزميل (G)', 'Drop Teammate (G)')
-                    : L('حمل الزميل (G)', 'Carry Teammate (G)')}
-                </button>
-              )}
-              {(() => {
-                const st = worldRef.current?.getNearestLabStation();
-                if (!st) return null;
-                return (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAcademyDiscipline(st.discipline);
-                      setAcademyDomain(disciplineToDomain(st.discipline));
-                      setAcademyNodeId(null);
-                      setAcademyTab('tree');
-                      setPanel('academy');
-                    }}
-                    className="cursor-pointer rounded-lg border border-sky-300/70 bg-sky-600/90 px-2 py-1.5 text-center text-[10px] font-extrabold text-white shadow hover:bg-sky-500 sm:px-3.5 sm:py-2 sm:text-xs"
-                  >
-                    {L(`تجربة: ${st.labelAr} (E)`, `Lab: ${st.labelEn} (E)`)}
-                  </button>
-                );
-              })()}
-              {snapshot.nearbyInteract && (
-                <button
-                  type="button"
-                  onClick={() => worldRef.current?.triggerContextInteract()}
-                  className={`cursor-pointer rounded-lg border px-2 py-1.5 text-center text-[10px] leading-tight font-extrabold shadow-lg sm:px-4 sm:py-2.5 sm:text-sm ${
-                    snapshot.nearbyInteract.kind === 'recall'
-                      ? 'border-emerald-300 bg-emerald-500 text-slate-950 hover:bg-emerald-400'
-                      : snapshot.nearbyInteract.kind === 'duel'
-                        ? 'border-amber-300 bg-amber-500 text-slate-950 hover:bg-amber-400'
-                        : snapshot.nearbyInteract.kind === 'rescue'
-                          ? 'border-sky-300 bg-sky-500 text-slate-950 hover:bg-sky-400'
-                          : 'border-teal-300 bg-teal-500 text-slate-950 hover:bg-teal-400'
-                  }`}
-                >
-                  {L(snapshot.nearbyInteract.labelAr, snapshot.nearbyInteract.labelEn)}
-                </button>
-              )}
-              <div
-                className="hidden origin-bottom-right gap-1 max-lg:flex [@media(max-height:540px)]:flex [@media(pointer:coarse)]:flex"
-                style={{
-                  transform: `translate(${profile.touchActionOffsetX}px, ${-profile.touchActionOffsetY}px) scale(${Math.min(1, profile.touchScale)})`,
-                  opacity: profile.touchOpacity,
-                }}
-              >
-                <button
-                  type="button"
-                  onPointerDown={() => setTouch('crouch', !touchPadRef.current.crouch)}
-                  className="rounded border border-slate-600 bg-[#0b161c]/90 px-1.5 py-1.5 text-[10px] font-semibold text-slate-100 sm:px-2.5 sm:py-2 sm:text-xs"
-                >
-                  {L('انحناء', 'Crouch')}
-                </button>
-                <button
-                  type="button"
-                  onPointerDown={() => setTouch('sprint', true)}
-                  onPointerUp={() => setTouch('sprint', false)}
-                  onPointerCancel={() => setTouch('sprint', false)}
-                  className="rounded border border-slate-600 bg-[#0b161c]/90 px-1.5 py-1.5 text-[10px] font-semibold text-slate-100 sm:px-2.5 sm:py-2 sm:text-xs"
-                >
-                  {L('جري', 'Run')}
-                </button>
-                <button
-                  type="button"
-                  onPointerDown={() => setTouch('jump', true)}
-                  onPointerUp={() => setTouch('jump', false)}
-                  onPointerCancel={() => setTouch('jump', false)}
-                  className="rounded border border-slate-600 bg-[#0b161c]/90 px-1.5 py-1.5 text-[10px] font-semibold text-slate-100 sm:px-2.5 sm:py-2 sm:text-xs"
-                >
-                  {L('قفز', 'Jump')}
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {snapshot.player.status === 'downed' && (
-            <div className="pointer-events-none absolute inset-x-0 top-1/3 z-20 flex justify-center">
-              <div className="rounded-xl border border-amber-400/60 bg-[#1a1506]/95 px-6 py-4 text-center shadow-2xl">
-                <div className="text-lg font-extrabold text-amber-300">
-                  {L('انخفض تركيزك — زميلك في طريقه لإنقاذك!', 'Focus depleted — teammate en route!')}
-                </div>
-                <div className="mt-1 font-mono-num text-sm text-slate-200">
-                  {Math.ceil(snapshot.player.downedTimer)}s
-                </div>
-              </div>
-            </div>
-          )}
-        </>
-      )}
+      {/* AIRSHIP, SKYDIVING & ACTIVE PLAYING HUD */}
+      {snapshot &&
+        (snapshot.phase === 'airship' ||
+          snapshot.phase === 'skydiving' ||
+          snapshot.phase === 'playing') && (
+          <PlayingHud
+            snapshot={snapshot}
+            profile={profile}
+            arabic={arabic}
+            lang={lang}
+            L={L}
+            device={device}
+            activeRoom={activeRoom}
+            activeWorldEventId={activeWorldEventId}
+            calibratedRigIds={calibratedRigIds}
+            nearbyRig={nearbyRig}
+            nearbyProp={nearbyProp}
+            nearestLabStation={worldRef.current?.getNearestLabStation() ?? null}
+            isPlayerClimbing={Boolean(worldRef.current?.isPlayerClimbing())}
+            compass={compass}
+            abilities={abilities}
+            journeyProgress={journeyProgress}
+            discoveredInventions={dynamicMetrics.discoveredInventions}
+            activeInventionIdx={activeInventionIdx}
+            inventionCooldown={inventionCooldown}
+            tutorOpen={tutorOpen}
+            touchCrouchActive={touchCrouchActive}
+            touchSprintActive={touchSprintActive}
+            onJumpFromAirship={() => worldRef.current?.jumpFromAirship()}
+            onDeployParachute={() => worldRef.current?.deployParachute()}
+            onOpenPanel={setPanel}
+            onOpenAcademyAtStation={(disc, dom) => {
+              setAcademyDiscipline(disc);
+              setAcademyDomain(dom);
+              setAcademyNodeId(null);
+              setAcademyTab('tree');
+              setPanel('academy');
+            }}
+            disciplineToDomain={disciplineToDomain}
+            onSelectJourneyChapter={setJourneyProgress}
+            onClaimJourneyReward={handleClaimJourneyReward}
+            onTriggerExploreSparring={() => worldRef.current?.triggerExploreSparring()}
+            onReturnToLobby={returnToLobby}
+            onOpenCompetition={() => setShowCompetition(true)}
+            onOpenDynamicLab={() => setShowDynamicLab(true)}
+            onOpenGrandAdventures={() => setShowGrandAdventures(true)}
+            onToggleAudio={handleToggleAudio}
+            onPlacePingAhead={() => {
+              worldRef.current?.placePingAhead();
+              const pl = matchRef.current?.getPlayer();
+              if (pl) onlineClient.sendPing(pl.x, pl.z);
+            }}
+            onSendPresetChat={(presetId) => {
+              onlineClient.sendPresetMessage(presetId);
+            }}
+            onJoystickChange={handleJoystickChange}
+            onCraftCombine={(itemId) => {
+              matchRef.current?.craftCombine(itemId);
+              refreshSnap();
+            }}
+            onAdjustRig={handleAdjustInWorldRig}
+            onFireAbility={(slot) => {
+              worldRef.current?.fireAbility(slot);
+              onlineClient.castServerAbility(
+                slot,
+                undefined,
+                slot === 1 ? snapshot.activeDiscipline : undefined,
+              );
+            }}
+            onCycleActiveTool={() => worldRef.current?.cycleActiveTool(1)}
+            onCycleResonance={() => worldRef.current?.cycleResonance()}
+            onOpenFieldLab={() => setLabOpen(true)}
+            onToggleTutor={() => setTutorOpen((v) => !v)}
+            onTriggerEurekaPulse={() => worldRef.current?.triggerEurekaPulse()}
+            onUseShieldCell={() => {
+              matchRef.current?.useConsumable('shield-cell');
+              refreshSnap();
+            }}
+            onPerformDodge={() => {
+              if (worldRef.current?.performDodge()) onlineClient.castServerDodge();
+            }}
+            onDeployInvention={handleDeployInvention}
+            onCycleInventionIdx={() =>
+              setActiveInventionIdx(
+                (i) => (i + 1) % Math.max(1, dynamicMetrics.discoveredInventions.length),
+              )
+            }
+            onSoundVehicleHorn={() => worldRef.current?.soundVehicleHorn()}
+            onToggleVehicle={() => {
+              worldRef.current?.toggleVehicle();
+              refreshSnap();
+            }}
+            onToggleProp={() => worldRef.current?.toggleNearbyWorldProp()}
+            onToggleCarry={() => worldRef.current?.toggleCarry()}
+            onTriggerInteract={() => worldRef.current?.triggerContextInteract()}
+            onTouchFlag={(key, val) => setTouch(key, val)}
+          />
+        )}
 
       {/* MATCH ENDED OVERLAY */}
       {snapshot && snapshot.phase === 'ended' && snapshot.summary && (
@@ -3175,14 +1944,14 @@ export default function App() {
               </div>
             )}
 
-            {!snapshot.summary.victory && snapshot.lastCombatReport && (
+            {snapshot.lastCombatReport && (
               <button
                 type="button"
                 data-open-loss-coach="true"
                 onClick={() => setActiveCoachReport(snapshot.lastCombatReport)}
                 className="mt-4 w-full cursor-pointer rounded-lg border border-amber-400/60 bg-amber-500/20 py-2 text-xs font-extrabold text-amber-200 hover:bg-amber-500/30"
               >
-                {L('عرض تشخيص «رافق» للتعويض والتحسين', 'View Rafeq Post-Match Coaching')}
+                {L('عرض تحليل «رافق» بعد المواجهة', 'View Rafeq Post-Match Analysis')}
               </button>
             )}
 
@@ -3214,6 +1983,10 @@ export default function App() {
           profile={profile}
           onlineAccount={onlineAccount}
           wsConnected={wsConnected}
+          connectionState={connectionState}
+          onRetryConnection={() => {
+            void onlineClient.retryConnection();
+          }}
           activeRoom={activeRoom}
           matchmakingQueued={matchmakingQueued}
           matchmakingQueueSize={matchmakingQueueSize}
@@ -3255,7 +2028,7 @@ export default function App() {
 
       {/* Network Reconnect Banner */}
       {!browserOnline && (
-        <div className="pointer-events-none fixed bottom-3 left-3 z-50 rounded-lg bg-amber-500/95 px-3 py-1.5 text-[11px] font-bold text-slate-950 shadow-lg">
+        <div className="pointer-events-none fixed bottom-[calc(0.75rem+env(safe-area-inset-bottom,0px))] start-3 z-50 rounded-lg bg-amber-500/95 px-3 py-1.5 text-[11px] font-bold text-slate-950 shadow-lg">
           {L('انقطع الاتصال بالشبكة — جاري إعادة المحاولة...', 'Connection lost — attempting reconnect...')}
         </div>
       )}
@@ -3285,6 +2058,7 @@ export default function App() {
           discoveredRelics={profile.homeState.discoveredRelics}
           discoveredMysteries={profile.discoveredMysteries}
           arabic={arabic}
+          isTouch={device.isTouch}
           onPlacePin={(x, z) => worldRef.current?.placePingAt(x, z)}
           onFastTravel={handleFastTravel}
           onClose={() => setPanel('none')}
@@ -3360,6 +2134,7 @@ export default function App() {
           initialDiscipline={academyDiscipline}
           initialTreeDomain={academyDomain}
           initialTreeNodeId={academyNodeId}
+          isTouch={device.isTouch}
           onChangeTier={(tier) => persistProfile((prev) => setLearnerTier(prev, tier))}
           onCompleteLearningStage={(discipline, stage, accuracy) => {
             persistProfile((prev) => recordDisciplineLearning(prev, discipline, stage, accuracy).profile);
@@ -3452,10 +2227,15 @@ export default function App() {
           knowledgeProgress={profile.knowledgeNodes}
           weather={snapshot.weather}
           seed={Math.max(1, Math.floor((snapshot.elapsedSeconds || 1) * 3) + profile.practiceXp)}
+          isTouch={device.isTouch}
           onPracticeDomain={(domId) => {
             setAcademyDomain(domId);
             setAcademyNodeId(null);
             setAcademyTab('tree');
+            setPanel('academy');
+          }}
+          onOpenFoundations={() => {
+            setAcademyTab('foundations');
             setPanel('academy');
           }}
           onClose={() => setTutorOpen(false)}
@@ -3514,6 +2294,10 @@ export default function App() {
             matchRef.current?.craftCombine(itemId);
             refreshSnap();
           }}
+          onFieldCraft={(schematicId) => {
+            matchRef.current?.craftFieldSchematic(schematicId);
+            refreshSnap();
+          }}
           onShare={() => {
             matchRef.current?.shareSpareToolWithNearbyTeammate();
             refreshSnap();
@@ -3557,10 +2341,17 @@ export default function App() {
       {panel === 'settings' && (
         <SettingsModal
           difficulty={profile.difficulty}
+          ageBracket={profile.ageBracket}
+          connectionState={connectionState}
+          isTouch={device.isTouch}
           graphics={profile.graphics}
           timeMode={profile.timeMode}
           weatherMode={profile.weatherMode}
           audioMuted={profile.audioMuted}
+          audioMaster={profile.audioMaster ?? 0.8}
+          audioSfx={profile.audioSfx ?? 0.85}
+          audioMusic={profile.audioMusic ?? 0.55}
+          audioTutorVoice={profile.audioTutorVoice ?? 0.9}
           touchScale={profile.touchScale}
           touchOpacity={profile.touchOpacity}
           touchHandedness={profile.touchHandedness}
@@ -3570,10 +2361,25 @@ export default function App() {
           cameraSensitivity={profile.cameraSensitivity}
           arabic={arabic}
           onDifficultyChange={(d: DifficultyLevel) => persistProfile((prev) => ({ ...prev, difficulty: d }))}
+          onAgeBracketChange={(b) => persistProfile((prev) => ({ ...prev, ageBracket: b }))}
+          onRetryConnection={() => {
+            void onlineClient.retryConnection();
+          }}
           onGraphicsChange={handleGraphicsChange}
           onTimeModeChange={handleTimeModeChange}
           onWeatherModeChange={handleWeatherModeChange}
           onToggleAudio={handleToggleAudio}
+          onAudioMixChange={(channel, val) => {
+            soundEngine.unlock();
+            soundEngine.setMix({ [channel]: val });
+            persistProfile((prev) => ({
+              ...prev,
+              audioMaster: channel === 'master' ? val : (prev.audioMaster ?? 0.8),
+              audioSfx: channel === 'sfx' ? val : (prev.audioSfx ?? 0.85),
+              audioMusic: channel === 'music' ? val : (prev.audioMusic ?? 0.55),
+              audioTutorVoice: channel === 'tutorVoice' ? val : (prev.audioTutorVoice ?? 0.9),
+            }));
+          }}
           onTouchScaleChange={(s) => persistProfile((prev) => ({ ...prev, touchScale: s }))}
           onTouchOpacityChange={(o) => persistProfile((prev) => ({ ...prev, touchOpacity: o }))}
           onTouchHandednessChange={(h) => persistProfile((prev) => ({ ...prev, touchHandedness: h }))}
@@ -3598,9 +2404,11 @@ export default function App() {
       {showOnboarding && (
         <OnboardingGuidedModal
           arabic={arabic}
+          isTouch={device.isTouch}
           initialOutfit={profile.appearance.outfitStyle}
           initialJacketColor={profile.appearance.jacketColor}
           initialDifficulty={profile.difficulty}
+          initialAgeBracket={profile.ageBracket}
           onSelectLang={(isAr) => {
             const nextLang: AppLang = isAr ? 'ar' : 'en';
             setLang(nextLang);
@@ -3614,6 +2422,7 @@ export default function App() {
             });
           }}
           onSelectDifficulty={(d) => persistProfile((prev) => ({ ...prev, difficulty: d }))}
+          onSelectAgeBracket={(b) => persistProfile((prev) => ({ ...prev, ageBracket: b }))}
           onClose={() => {
             setShowOnboarding(false);
             try {

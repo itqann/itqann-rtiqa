@@ -87,47 +87,70 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
   asphCtx.fillRect(36, 0, 44, 256);
   asphCtx.fillRect(176, 0, 44, 256);
 
-  // 2. High-Detail Meadow Grass Texture (fine organic blades)
+  // 2. High-Detail Meadow Grass Texture (layered organic patches + blades + wildflowers)
   const [grC, grCtx] = makeCanvas(512, 512);
   const [grBC, grBCtx] = makeCanvas(512, 512);
-  grCtx.fillStyle = '#5c8a4d';
+  grCtx.fillStyle = '#4e7c42';
   grCtx.fillRect(0, 0, 512, 512);
   grBCtx.fillStyle = '#808080';
   grBCtx.fillRect(0, 0, 512, 512);
-  // Soft organic tonal patches first so blades blend naturally
-  for (let i = 0; i < 36; i++) {
+  // Richer organic tonal patches (warm olive + deep emerald + sunlit meadow)
+  for (let i = 0; i < 48; i++) {
     const cx = rand() * 512;
     const cy = rand() * 512;
-    const rad = 36 + rand() * 72;
+    const rad = 32 + rand() * 78;
     const grad = grCtx.createRadialGradient(cx, cy, 4, cx, cy, rad);
-    grad.addColorStop(0, i % 3 === 0 ? 'rgba(66, 110, 54, 0.34)' : i % 3 === 1 ? 'rgba(116, 148, 76, 0.28)' : 'rgba(84, 128, 66, 0.26)');
-    grad.addColorStop(1, 'rgba(92, 138, 77, 0)');
+    grad.addColorStop(
+      0,
+      i % 4 === 0
+        ? 'rgba(50, 92, 42, 0.42)'
+        : i % 4 === 1
+          ? 'rgba(112, 146, 68, 0.34)'
+          : i % 4 === 2
+            ? 'rgba(68, 118, 54, 0.32)'
+            : 'rgba(128, 140, 74, 0.22)',
+    );
+    grad.addColorStop(1, 'rgba(78, 124, 66, 0)');
     grCtx.fillStyle = grad;
     grCtx.beginPath();
     grCtx.arc(cx, cy, rad, 0, Math.PI * 2);
     grCtx.fill();
   }
-  grCtx.lineWidth = 1.25;
-  grBCtx.lineWidth = 1.2;
-  for (let i = 0; i < 11000; i++) {
+  grCtx.lineWidth = 1.3;
+  grBCtx.lineWidth = 1.25;
+  for (let i = 0; i < 12500; i++) {
     const x = rand() * 512;
     const y = rand() * 512;
-    const lean = (rand() - 0.5) * 4;
-    const len = 4 + rand() * 6;
-    const g = 112 + Math.floor(rand() * 44);
-    const r = 70 + Math.floor(rand() * 34);
-    const b = 54 + Math.floor(rand() * 24);
-    grCtx.strokeStyle = `rgba(${r},${g},${b},0.65)`;
+    const lean = (rand() - 0.5) * 4.5;
+    const len = 4 + rand() * 6.5;
+    const g = 98 + Math.floor(rand() * 56);
+    const r = 56 + Math.floor(rand() * 42);
+    const b = 38 + Math.floor(rand() * 26);
+    grCtx.strokeStyle = `rgba(${r},${g},${b},0.72)`;
     grCtx.beginPath();
     grCtx.moveTo(x, y);
     grCtx.lineTo(x + lean, y - len);
     grCtx.stroke();
-    const bv = 100 + Math.floor(rand() * 72);
+    const bv = 92 + Math.floor(rand() * 88);
     grBCtx.strokeStyle = `rgb(${bv},${bv},${bv})`;
     grBCtx.beginPath();
     grBCtx.moveTo(x, y);
     grBCtx.lineTo(x + lean, y - len);
     grBCtx.stroke();
+  }
+  // Tiny subtle clover & wildflower flecks for natural lawn scale
+  for (let i = 0; i < 180; i++) {
+    const fx = rand() * 512;
+    const fy = rand() * 512;
+    grCtx.fillStyle =
+      i % 5 === 0
+        ? 'rgba(250, 240, 175, 0.55)'
+        : i % 3 === 0
+          ? 'rgba(244, 248, 232, 0.45)'
+          : 'rgba(138, 178, 86, 0.55)';
+    grCtx.beginPath();
+    grCtx.arc(fx, fy, 1.3 + rand() * 1.1, 0, Math.PI * 2);
+    grCtx.fill();
   }
 
   // 3. Coastal Sand Ripple
@@ -146,28 +169,35 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
     sdCtx.fillRect(rand() * 256, rand() * 256, 2, 2);
   }
 
-  // 4. Limestone Architectural Courses
+  // 4. Limestone Architectural Courses (warm bevel relief + recessed mortar AO)
   const [stC, stCtx] = makeCanvas(256, 256);
   const [stBC, stBCtx] = makeCanvas(256, 256);
-  stCtx.fillStyle = '#dcd7c9';
+  stCtx.fillStyle = '#c9c1b0';
   stCtx.fillRect(0, 0, 256, 256);
-  stBCtx.fillStyle = '#c8c8c8';
+  stBCtx.fillStyle = '#d4d4d4';
   stBCtx.fillRect(0, 0, 256, 256);
   for (let row = 0; row < 8; row++) {
     const y = row * 32;
     const offset = row % 2 === 0 ? 0 : 32;
-    stCtx.fillStyle = 'rgba(110,104,92,0.22)';
-    stCtx.fillRect(0, y, 256, 2);
-    stBCtx.fillStyle = '#555555';
+    stCtx.fillStyle = 'rgba(72,66,56,0.38)';
+    stCtx.fillRect(0, y, 256, 2.5);
+    stBCtx.fillStyle = '#404040';
     stBCtx.fillRect(0, y, 256, 3);
     for (let col = 0; col < 5; col++) {
       const x = (col * 64 + offset) % 256;
-      const shade = 205 + Math.floor(rand() * 28);
-      stCtx.fillStyle = `rgb(${shade},${shade - 4},${shade - 12})`;
-      stCtx.fillRect(x + 2, y + 2, 60, 29);
-      stCtx.fillStyle = 'rgba(110,104,92,0.18)';
+      const shade = 200 + Math.floor(rand() * 34);
+      const warm = Math.floor(rand() * 10);
+      const grad = stCtx.createLinearGradient(x, y + 2, x, y + 30);
+      grad.addColorStop(0, `rgb(${shade + warm},${shade - 2 + Math.floor(warm * 0.5)},${shade - 14})`);
+      grad.addColorStop(1, `rgb(${shade - 14},${shade - 17},${shade - 26})`);
+      stCtx.fillStyle = grad;
+      stCtx.fillRect(x + 2, y + 2, 60, 28);
+      // Subtle top stone edge highlight
+      stCtx.fillStyle = 'rgba(255,250,238,0.22)';
+      stCtx.fillRect(x + 2, y + 2, 60, 2);
+      stCtx.fillStyle = 'rgba(78,70,58,0.32)';
       stCtx.fillRect(x, y, 2, 32);
-      stBCtx.fillStyle = '#5a5a5a';
+      stBCtx.fillStyle = '#4a4a4a';
       stBCtx.fillRect(x, y, 2, 32);
     }
   }

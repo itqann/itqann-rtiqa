@@ -536,3 +536,56 @@ export function registerArabicLetter(entry: LetterEntry): void {
 export function registerEnglishLetter(entry: LetterEntry): void {
   (ENGLISH_LETTERS as LetterEntry[]).push(entry);
 }
+
+export interface ArabicHarakaDef {
+  readonly id: 'fatha' | 'damma' | 'kasra' | 'sukun';
+  readonly mark: string;
+  readonly nameAr: string;
+  readonly nameEn: string;
+  readonly descAr: string;
+  readonly descEn: string;
+}
+
+export const ARABIC_HARAKAT: readonly ArabicHarakaDef[] = [
+  { id: 'fatha', mark: 'َ', nameAr: 'فتحة', nameEn: 'Fatha (a)', descAr: 'صوت قصير مفتوح للأعلى', descEn: 'Short open vowel sound (/a/)' },
+  { id: 'damma', mark: 'ُ', nameAr: 'ضمة', nameEn: 'Damma (u)', descAr: 'صوت قصير مضموم الشفتين', descEn: 'Short rounded vowel sound (/u/)' },
+  { id: 'kasra', mark: 'ِ', nameAr: 'كسرة', nameEn: 'Kasra (i)', descAr: 'صوت قصير مكسور للأسفل', descEn: 'Short crisp lower vowel (/i/)' },
+  { id: 'sukun', mark: 'ْ', nameAr: 'سكون', nameEn: 'Sukun (stop)', descAr: 'نطق الحرف ساكنًا بلا حركة', descEn: 'Unvoweled consonant stop' },
+];
+
+export function formatLetterWithHaraka(glyph: string, harakaId: ArabicHarakaDef['id']): string {
+  const def = ARABIC_HARAKAT.find((h) => h.id === harakaId) ?? ARABIC_HARAKAT[0];
+  const cleanGlyph = glyph.replace(/ـ$/g, '');
+  return `${cleanGlyph}${def.mark}`;
+}
+
+export interface LetterRecognitionQuiz {
+  readonly targetGlyph: string;
+  readonly promptAr: string;
+  readonly promptEn: string;
+  readonly speechText: string;
+  readonly choices: readonly LetterEntry[];
+}
+
+export function generateLetterRecognitionQuiz(langMode: 'ar' | 'en', seed = 0): LetterRecognitionQuiz {
+  const pool = langMode === 'ar' ? ARABIC_LETTERS : ENGLISH_LETTERS;
+  const s = Math.abs(Math.floor(seed));
+  const targetIdx = (s * 7 + 3) % pool.length;
+  const target = pool[targetIdx];
+  const picked: LetterEntry[] = [target];
+  let step = 1;
+  while (picked.length < 4 && step < pool.length) {
+    const cand = pool[(targetIdx + step * 5) % pool.length];
+    if (!picked.some((p) => p.glyph === cand.glyph)) picked.push(cand);
+    step += 1;
+  }
+  const shift = s % picked.length;
+  const choices = [...picked.slice(shift), ...picked.slice(0, shift)];
+  return {
+    targetGlyph: target.glyph,
+    promptAr: `استمع أو اقرأ الوصف واختر الحرف المطابق لـ «${target.nameAr}» (${target.sampleWordAr}):`,
+    promptEn: `Listen or match the prompt to select "${target.glyph}" (${target.sampleWordEn}):`,
+    speechText: langMode === 'ar' ? target.soundAr : `${target.glyph}, ${target.sampleWordEn}`,
+    choices,
+  };
+}

@@ -4,6 +4,7 @@ import { batchStaticMeshesByMaterial } from './staticBatching';
 import {
   animateGltfHumanoid,
   applyAppearanceToGltfRig,
+  disposeClonedSubtreeSafe,
   HumanoidModelKey,
   HydratedGltfRig,
   instantiateGltfHumanoid,
@@ -397,6 +398,62 @@ export function applyHeadwear(hatMount: THREE.Group, appearance: ExplorerAppeara
     glass.position.set(0, 0.02, 0.055);
     glass.rotation.y = Math.PI * 0.5;
     hatMount.add(glass);
+  } else if (appearance.headwear === 'keffiyeh') {
+    // Traditional draped headscarf with open front face so eyes/smile stay fully visible
+    const clothMat = makeMat('#f8fafc', { roughness: 0.78, side: THREE.DoubleSide });
+    const drape = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.205, 0.245, 0.34, 18, 1, true, Math.PI * 0.34, Math.PI * 1.32),
+      clothMat,
+    );
+    drape.position.set(0, -0.025, -0.032);
+    drape.castShadow = true;
+    const crown = new THREE.Mesh(
+      new THREE.SphereGeometry(0.212, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.46),
+      clothMat,
+    );
+    crown.position.set(0, 0.11, -0.015);
+    const agal = new THREE.Mesh(
+      new THREE.TorusGeometry(0.198, 0.022, 8, 22),
+      makeMat('#111827', { roughness: 0.55 }),
+    );
+    agal.rotation.x = Math.PI / 2;
+    agal.position.set(0, 0.165, -0.01);
+    const band = new THREE.Mesh(
+      new THREE.TorusGeometry(0.2, 0.01, 6, 20),
+      makeMat('#b91c1c', { roughness: 0.7 }),
+    );
+    band.rotation.x = Math.PI / 2;
+    band.position.set(0, 0.135, -0.01);
+    hatMount.add(drape, crown, agal, band);
+  } else if (appearance.headwear === 'hijab') {
+    // Elegant wrap framing the face cleanly without obstructing eyes or smile
+    const hijabMat = makeMat(appearance.jacketColor, { roughness: 0.74, side: THREE.DoubleSide });
+    const wrap = new THREE.Mesh(
+      new THREE.SphereGeometry(0.23, 20, 14, Math.PI * 0.36, Math.PI * 1.28, 0, Math.PI * 0.65),
+      hijabMat,
+    );
+    wrap.position.set(0, 0.06, -0.03);
+    wrap.castShadow = true;
+    const topCap = new THREE.Mesh(
+      new THREE.SphereGeometry(0.222, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.42),
+      hijabMat,
+    );
+    topCap.position.set(0, 0.095, -0.018);
+    const neckDrape = addCyl(0.18, 0.23, 0.16, 16, 0, -0.17, -0.015, appearance.jacketColor, hatMount, {
+      roughness: 0.75,
+    });
+    const trim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.182, 0.012, 8, 20, Math.PI * 1.1),
+      makeMat('#f8fafc', { roughness: 0.6 }),
+    );
+    trim.position.set(0, 0.04, 0.045);
+    trim.rotation.z = -Math.PI * 0.05;
+    hatMount.add(wrap, topCap, neckDrape, trim);
+  } else if (appearance.headwear === 'straw-hat') {
+    const brim = addCyl(0.36, 0.38, 0.025, 22, 0, 0.08, 0, '#e9c46a', hatMount, { roughness: 0.85 });
+    brim.castShadow = true;
+    addCyl(0.175, 0.205, 0.13, 18, 0, 0.15, 0, '#f4d58d', hatMount, { roughness: 0.86 });
+    addCyl(0.208, 0.208, 0.032, 18, 0, 0.105, 0, '#0d9488', hatMount, { roughness: 0.55 });
   }
 }
 
@@ -503,6 +560,13 @@ function applyOutfitMesh(mount: THREE.Group, style: OutfitStyleId, jacketColor: 
     }
     addRoundedBox(0.22, 0.18, 0.05, 0.02, 0, 0.34, 0.165, 0x1e293b, mount, { roughness: 0.3, metalness: 0.72 });
     addSphere(0.045, 0, 0.34, 0.185, 0x22d3ee, mount, { emissive: 0x06b6d4, emissiveIntensity: 1.1 }, 10);
+  } else if (style === 'field-vest') {
+    // Multi-pocket explorer vest with warm canvas trim & brass compass clasp
+    for (const sx of [-0.135, 0.135]) {
+      addRoundedBox(0.14, 0.42, 0.32, 0.02, sx, 0.24, 0, 0x926c44, mount, { roughness: 0.78 });
+      addRoundedBox(0.11, 0.12, 0.04, 0.01, sx, 0.12, 0.165, 0x5c4028, mount, { roughness: 0.8 });
+    }
+    addCyl(0.032, 0.032, 0.02, 10, 0.12, 0.36, 0.168, 0xfbbf24, mount, { metalness: 0.75, roughness: 0.25 });
   } else {
     // Explorer jacket utility trim pockets
     for (const sx of [-0.15, 0.15]) {
@@ -1088,6 +1152,10 @@ export function hydrateExplorerRigGltf(
   void instantiateGltfHumanoid(modelKey, targetHeight)
     .then((hydrated) => {
       if (!hydrated) return;
+      if (!rig.root.parent) {
+        disposeClonedSubtreeSafe(hydrated.scene);
+        return;
+      }
       rig.gltfRig = hydrated;
       applyAppearanceToGltfRig(hydrated, appearance);
       // Pre-apply relaxed idle pose before attaching so T-pose never flashes for a single frame
@@ -1101,15 +1169,75 @@ export function hydrateExplorerRigGltf(
         downed: false,
         casting: false,
       });
-      // Hide procedural body groups while preserving rings, shield, parachute, and nameplate
+      // Hide procedural body groups while preserving rings, shield, parachute, and nameplate.
+      // Re-parent headwear, eyewear, and handheld tool onto rig.model (1:1 metric space)
+      // scaled cleanly to fit normalized Quaternius GLTF humanoids without inheriting FBX bone scaling.
+      rig.model.add(rig.hatMount);
+      rig.model.add(rig.eyeMount);
+      rig.model.add(rig.handMount);
+      rig.hatMount.scale.setScalar(0.78);
+      rig.eyeMount.scale.setScalar(0.74);
+      rig.handMount.scale.setScalar(0.84);
       rig.torsoGroup.visible = false;
       rig.leftLeg.visible = false;
       rig.rightLeg.visible = false;
       rig.model.add(hydrated.scene);
+      syncAccessoriesToGltfBones(rig);
     })
     .finally(() => {
       rig.gltfHydrating = false;
     });
+}
+
+const _accPos = new THREE.Vector3();
+const _accQuat = new THREE.Quaternion();
+const _accScale = new THREE.Vector3();
+const _accModelInvQ = new THREE.Quaternion();
+const _accRestInvQ = new THREE.Quaternion();
+const _accCharQ = new THREE.Quaternion();
+const _accOffset = new THREE.Vector3();
+
+function syncAccessoriesToGltfBones(rig: ExplorerRig): void {
+  const gltfRig = rig.gltfRig;
+  if (!gltfRig) return;
+  rig.model.updateMatrixWorld(true);
+  rig.model.getWorldQuaternion(_accModelInvQ).invert();
+
+  const headBone = gltfRig.bones.head;
+  if (headBone) {
+    headBone.matrixWorld.decompose(_accPos, _accQuat, _accScale);
+    rig.model.worldToLocal(_accPos);
+    const restHead = gltfRig.bones.restWrapperQuats.get(headBone);
+    if (restHead) {
+      _accRestInvQ.copy(restHead).invert();
+      _accCharQ.copy(_accModelInvQ).multiply(_accQuat).multiply(_accRestInvQ);
+    } else {
+      _accCharQ.identity();
+    }
+
+    _accOffset.set(0, 0.082, 0.008).applyQuaternion(_accCharQ);
+    rig.hatMount.position.copy(_accPos).add(_accOffset);
+    rig.hatMount.quaternion.copy(_accCharQ);
+
+    _accOffset.set(0, 0.082, 0.128).applyQuaternion(_accCharQ);
+    rig.eyeMount.position.copy(_accPos).add(_accOffset);
+    rig.eyeMount.quaternion.copy(_accCharQ);
+  }
+
+  const lowerArmR = gltfRig.bones.lowerArmR;
+  if (lowerArmR) {
+    lowerArmR.matrixWorld.decompose(_accPos, _accQuat, _accScale);
+    rig.model.worldToLocal(_accPos);
+    const restArm = gltfRig.bones.restWrapperQuats.get(lowerArmR);
+    if (restArm) {
+      _accRestInvQ.copy(restArm).invert();
+      _accCharQ.copy(_accModelInvQ).multiply(_accQuat).multiply(_accRestInvQ);
+      // In T-pose rest, Quaternius lowerArm.R extends along -X; offset ~0.22m to wrist/palm
+      _accOffset.set(-0.22, -0.02, 0.02).applyQuaternion(_accCharQ);
+      rig.handMount.position.copy(_accPos).add(_accOffset);
+      rig.handMount.quaternion.copy(_accCharQ);
+    }
+  }
 }
 
 export function animateExplorerRig(
@@ -1142,6 +1270,7 @@ export function animateExplorerRig(
 
   if (rig.gltfRig) {
     animateGltfHumanoid(rig.gltfRig, elapsed, dt, opts);
+    syncAccessoriesToGltfBones(rig);
     return;
   }
 
@@ -1252,11 +1381,11 @@ export function animateExplorerRig(
     rig.rightLeg.rotation.x = THREE.MathUtils.lerp(rig.rightLeg.rotation.x, 0, blend);
     rig.leftKnee.rotation.x = THREE.MathUtils.lerp(rig.leftKnee.rotation.x, opts.crouching ? 0.55 : 0.04 + sq * 0.4, blend);
     rig.rightKnee.rotation.x = THREE.MathUtils.lerp(rig.rightKnee.rotation.x, opts.crouching ? 0.55 : 0.04 + sq * 0.4, blend);
-    rig.leftArm.rotation.x = THREE.MathUtils.lerp(rig.leftArm.rotation.x, 0.04 + breath * 0.03, blend);
-    rig.leftArm.rotation.z = THREE.MathUtils.lerp(rig.leftArm.rotation.z, 0.09, blend);
+    rig.leftArm.rotation.x = THREE.MathUtils.lerp(rig.leftArm.rotation.x, 0.03 + breath * 0.025, blend);
+    rig.leftArm.rotation.z = THREE.MathUtils.lerp(rig.leftArm.rotation.z, 0.04, blend);
     rig.rightArm.rotation.z = THREE.MathUtils.lerp(
       rig.rightArm.rotation.z,
-      opts.waving ? -0.45 + waveOsc * 0.45 : -0.09,
+      opts.waving ? -0.45 + waveOsc * 0.45 : -0.04,
       blend,
     );
     rig.rightArm.rotation.x = THREE.MathUtils.lerp(
@@ -1347,7 +1476,7 @@ export function createCompanionDrone(skin: BuddySkinId = 'orb-classic'): THREE.G
 }
 
 export function createNpcRig(
-  role: 'mentor' | 'scholar' | 'archaeologist' | 'attendant',
+  role: 'mentor' | 'scholar' | 'archaeologist' | 'attendant' | 'student' | 'citizen',
   colorHex: string,
   shadowTex: THREE.Texture,
   nameText: string,
@@ -1356,17 +1485,26 @@ export function createNpcRig(
   const isClinic = npcId?.includes('clinic') || npcId?.includes('hospital') || colorHex.toLowerCase() === '#ec4899';
   const isLabOrFactory = npcId?.includes('lab') || npcId?.includes('factory') || npcId?.includes('energy');
   const isFarm = npcId?.includes('farm') || npcId?.includes('botan');
+  const isCave = npcId?.includes('cave');
 
   const headwear: ExplorerAppearance['headwear'] =
     role === 'archaeologist'
-      ? 'beret'
+      ? isCave
+        ? 'helmet'
+        : 'keffiyeh'
       : isLabOrFactory
         ? 'visor'
-        : role === 'attendant'
-          ? 'cap'
-          : role === 'mentor'
-            ? 'none'
-            : 'cap';
+        : role === 'student'
+          ? npcId?.includes('yara')
+            ? 'hijab'
+            : 'cap'
+          : role === 'citizen'
+            ? 'straw-hat'
+            : role === 'attendant'
+              ? 'cap'
+              : role === 'mentor'
+                ? 'none'
+                : 'cap';
   const eyewear: ExplorerAppearance['eyewear'] = isLabOrFactory
     ? 'goggles'
     : role === 'mentor' || role === 'scholar'
@@ -1376,12 +1514,16 @@ export function createNpcRig(
     isClinic || role === 'scholar'
       ? 'lab-coat'
       : role === 'archaeologist'
-        ? 'heritage-robe'
+        ? isCave
+          ? 'field-vest'
+          : 'heritage-robe'
         : isLabOrFactory
           ? 'astro-suit'
-          : role === 'attendant'
+          : role === 'student' || role === 'attendant'
             ? 'sport-hoodie'
-            : 'explorer-jacket';
+            : role === 'citizen'
+              ? 'heritage-robe'
+              : 'explorer-jacket';
   const rig = createExplorerRig(
     {
       skinColor: '#c98a60',
@@ -1399,6 +1541,10 @@ export function createNpcRig(
     { text: nameText, isTeammate: true },
     role === 'archaeologist' ? 'compass' : isClinic || isLabOrFactory ? 'tablet' : 'book',
   );
+
+  if (role === 'student') {
+    rig.model.scale.setScalar(0.92);
+  }
 
   // Role-specific anatomical silhouette accents (torsoGroup-local coordinates: y in 0.0..0.52)
   if (isClinic) {

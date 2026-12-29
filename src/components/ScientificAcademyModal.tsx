@@ -53,6 +53,7 @@ interface ScientificAcademyModalProps {
     coinsGain: number,
   ) => void;
   onFastTravel?: (x: number, z: number) => void;
+  isTouch?: boolean;
   onClose: () => void;
 }
 
@@ -77,6 +78,7 @@ export function ScientificAcademyModal({
   onRecordAssist,
   onClashComplete,
   onFastTravel,
+  isTouch = false,
   onClose,
 }: ScientificAcademyModalProps) {
   const L = (ar: string, en: string) => (arabic ? ar : en);
@@ -370,7 +372,7 @@ export function ScientificAcademyModal({
                           : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                       }`}
                     >
-                      {L(tier.labelAr, tier.labelEn)} ({tier.ageRange})
+                      {L(tier.labelAr, tier.labelEn)} ({L(tier.skillBadgeAr, tier.skillBadgeEn)})
                     </button>
                   ))}
                 </div>
@@ -724,7 +726,9 @@ export function ScientificAcademyModal({
 
                 <div className="rounded-xl border border-amber-400/30 bg-slate-900/70 p-3 text-xs">
                   <div className="font-extrabold text-amber-200">
-                    {L('استراتيجيات الدمج والتآزر داخل القتال [Tab]', 'In-World Tool Combos [Tab]')}
+                    {isTouch
+                      ? L('استراتيجيات الدمج والتآزر داخل القتال', 'In-World Tool Combos')
+                      : L('استراتيجيات الدمج والتآزر داخل القتال [Tab]', 'In-World Tool Combos [Tab]')}
                   </div>
                   <div className="mt-2 space-y-1.5 text-[11px] text-slate-200">
                     {SCIENTIFIC_COMBOS.map((cb) => (

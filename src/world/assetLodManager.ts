@@ -41,13 +41,31 @@ export function computeLodTier(
 export function computePixelRatioBudget(
   devicePixelRatio: number,
   isSoftwareGl: boolean,
-  quality: 'low' | 'medium' | 'high',
+  quality: 'low' | 'medium' | 'high' | 'auto',
 ): number {
   if (isSoftwareGl) return 1.0;
   const safeDpr = Math.max(1, Number.isFinite(devicePixelRatio) ? devicePixelRatio : 1);
   if (quality === 'low') return Math.min(safeDpr, 1.0);
-  if (quality === 'medium') return Math.min(safeDpr, 1.5);
+  if (quality === 'medium' || quality === 'auto') return Math.min(safeDpr, 1.5);
   return Math.min(safeDpr, 2.0);
+}
+
+/**
+ * Hysteresis controller for 'auto' adaptive graphics mode.
+ * Drops tier smoothly when FPS dips below 28, steps up when sustained above 52.
+ */
+export function computeAutoQualityTarget(
+  avgFps: number,
+  currentTier: 'low' | 'medium' | 'high',
+): 'low' | 'medium' | 'high' {
+  if (!Number.isFinite(avgFps) || avgFps <= 0) return currentTier;
+  if (avgFps < 28) {
+    return currentTier === 'high' ? 'medium' : 'low';
+  }
+  if (avgFps > 52) {
+    return currentTier === 'low' ? 'medium' : 'high';
+  }
+  return currentTier;
 }
 
 /**
@@ -316,8 +334,8 @@ export function solveHumanoidPose(input: HumanoidPoseInput): HumanoidPoseAngles 
       rightKneePitch: Math.max(0, sinP) * (input.sprinting ? 0.88 : 0.56) + (input.crouching ? 0.42 : 0),
       leftArmPitch: -sinP * stride * 0.74,
       rightArmPitch: input.casting ? -1.3 : sinP * stride * 0.74,
-      leftArmRoll: 0.08,
-      rightArmRoll: -0.08,
+      leftArmRoll: 0.045,
+      rightArmRoll: -0.045,
       leftElbowPitch: -0.32 - Math.max(0, sinP) * 0.36,
       rightElbowPitch: input.casting ? -0.22 : -0.32 - Math.max(0, -sinP) * 0.36,
     };
@@ -335,11 +353,11 @@ export function solveHumanoidPose(input: HumanoidPoseInput): HumanoidPoseAngles 
     rightLegPitch: 0,
     leftKneePitch: input.crouching ? 0.55 : 0.04,
     rightKneePitch: input.crouching ? 0.55 : 0.04,
-    leftArmPitch: 0.04 + breath * 0.03,
-    rightArmPitch: input.casting ? -1.25 : input.waving ? -2.25 + waveOsc : -0.06 - breath * 0.03,
-    leftArmRoll: 0.09,
-    rightArmRoll: input.waving ? -0.45 + waveOsc * 0.45 : -0.09,
-    leftElbowPitch: -0.18,
-    rightElbowPitch: input.waving ? -0.65 + waveOsc * 0.4 : -0.3,
+    leftArmPitch: 0.03 + breath * 0.025,
+    rightArmPitch: input.casting ? -1.25 : input.waving ? -2.25 + waveOsc : -0.05 - breath * 0.025,
+    leftArmRoll: 0.025,
+    rightArmRoll: input.waving ? -0.45 + waveOsc * 0.45 : -0.025,
+    leftElbowPitch: -0.22,
+    rightElbowPitch: input.waving ? -0.65 + waveOsc * 0.4 : -0.26,
   };
 }

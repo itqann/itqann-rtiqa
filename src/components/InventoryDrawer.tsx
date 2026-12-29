@@ -5,6 +5,7 @@ import {
   RARITY_META,
 } from '../core/catalog';
 import { MatchSnapshot } from '../core/matchEngine';
+import { evaluateFieldCraft, FIELD_CRAFT_SCHEMATICS } from '../core/engineeringLabEngine';
 
 interface InventoryDrawerProps {
   snapshot: MatchSnapshot;
@@ -13,6 +14,7 @@ interface InventoryDrawerProps {
   onEquipBackpack: (itemId: string) => void;
   onUpgrade: (uid: string) => void;
   onCraft: (itemId: string) => void;
+  onFieldCraft?: (schematicId: string) => void;
   onShare: () => void;
   onDrop: (uid: string) => void;
   onUseConsumable: (kind: 'shield-cell' | 'focus-pack') => void;
@@ -25,6 +27,7 @@ export function InventoryDrawer({
   onEquipBackpack,
   onUpgrade,
   onCraft,
+  onFieldCraft,
   onShare,
   onDrop,
   onUseConsumable,
@@ -285,6 +288,65 @@ export function InventoryDrawer({
               })}
             </div>
           </section>
+
+          {/* Engineering-Driven Field Crafting (Temporary In-Match, Anti-P2W) */}
+          {onFieldCraft && (
+            <section data-testid="field-crafting-section">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-bold text-amber-200">
+                  {arabic ? 'التصنيع الميداني من الموارد (مؤقت وعادل)' : 'Engineering Field Crafting (Temporary & Fair)'}
+                </h3>
+                <span className="rounded border border-emerald-400/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-200 whitespace-nowrap" dir="ltr">
+                  {arabic ? 'Cap <= 16% · No P2W' : 'Cap <= 16% · Fair'}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {FIELD_CRAFT_SCHEMATICS.map((sc) => {
+                  const check = evaluateFieldCraft({
+                    schematicId: sc.id,
+                    coinsInMatch: snapshot.coinsInMatch,
+                    toolCount: player.tools.length,
+                  });
+                  return (
+                    <div
+                      key={sc.id}
+                      className="flex flex-col justify-between gap-2 rounded-lg border border-amber-400/30 bg-[#13252f] p-3"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-slate-50">
+                            {sc.icon} {arabic ? sc.nameAr : sc.nameEn}
+                          </span>
+                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-200 font-mono-num whitespace-nowrap" dir="ltr">
+                            +{Math.round(sc.bonusRatio * 100)}%
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[11px] leading-relaxed text-slate-300">
+                          {arabic ? sc.summaryAr : sc.summaryEn}
+                        </p>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <span className="text-[10px] text-slate-400 font-mono-num">
+                          {arabic
+                            ? `أدوات ≥ ${sc.minToolCount} · ${sc.coinCost} عملة`
+                            : `Tools ≥ ${sc.minToolCount} · ${sc.coinCost} coins`}
+                        </span>
+                        <button
+                          type="button"
+                          data-field-craft={sc.id}
+                          disabled={!check.ok}
+                          onClick={() => onFieldCraft(sc.id)}
+                          className="cursor-pointer rounded bg-amber-400 px-2.5 py-1 text-[11px] font-bold text-slate-950 hover:bg-amber-300 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400"
+                        >
+                          {arabic ? 'تصنيع الآن' : 'Craft'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
         </div>
       </div>
     </div>

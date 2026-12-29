@@ -175,7 +175,7 @@ const CORE_WORLD_REGIONS: readonly WorldRegionDef[] = [
     accentHex: '#8b5cf6',
     primaryDomain: 'astronomy',
     isSafeEducationalZone: false,
-    buildingIds: ['obs-base', 'secret-vault-lab'],
+    buildingIds: ['obs-base', 'secret-vault-lab', 'cave-geology'],
     transportHubAr: 'محطة المرصد الجبلي بالقطار السريع',
     transportHubEn: 'Mountain Observatory Express Station',
   },
@@ -252,4 +252,151 @@ export function isSafeEducationalCoordinate(x: number, z: number): boolean {
   if (!region.isSafeEducationalZone) return false;
   return Math.hypot(x - region.centerX, z - region.centerZ) <= region.radius * 1.02;
 }
+
+// ---------------------------------------------------------------------------
+// Phase 16: Tactical Competitive Arenas (Layered Over Existing World Biomes)
+// ---------------------------------------------------------------------------
+
+export interface CompetitiveArenaDef {
+  readonly id: string;
+  readonly regionId: string;
+  readonly biome: 'city' | 'mountain' | 'cave' | 'island' | 'lab' | 'desert' | 'coastal';
+  readonly nameAr: string;
+  readonly nameEn: string;
+  readonly centerX: number;
+  readonly centerZ: number;
+  readonly radius: number;
+  readonly favoredDisciplines: readonly string[];
+  readonly environmentalRuleAr: string;
+  readonly environmentalRuleEn: string;
+  readonly strategyTipAr: string;
+  readonly strategyTipEn: string;
+}
+
+export const COMPETITIVE_ARENAS: readonly CompetitiveArenaDef[] = [
+  {
+    id: 'arena-science-plaza',
+    regionId: 'region-science-physics',
+    biome: 'city',
+    nameAr: 'ساحة مدينة رتقاء والممرات',
+    nameEn: 'Rtiqa City Plaza Arena',
+    centerX: 16,
+    centerZ: -12,
+    radius: 36,
+    favoredDisciplines: ['math_geo', 'mechanics'],
+    environmentalRuleAr: 'سواتر معمارية متقاربة ومراوغة حول الأعمدة والأسطح.',
+    environmentalRuleEn: 'Dense architectural cover and rooftop flanking lanes.',
+    strategyTipAr: 'انحنِ خلف السواتر لخفض التأثير -12% واستعمل الالتفاف الجانبي.',
+    strategyTipEn: 'Crouch behind walls for stealth cover (-12%) and flank rivals.',
+  },
+  {
+    id: 'arena-observatory-ridge',
+    regionId: 'region-astronomy-cosmos',
+    biome: 'mountain',
+    nameAr: 'قمة مرصد الجبال والارتفاعات',
+    nameEn: 'Mountain Observatory Ridge',
+    centerX: 0,
+    centerZ: -56,
+    radius: 34,
+    favoredDisciplines: ['optics', 'math_geo'],
+    environmentalRuleAr: 'ارتفاعات جبلية تزيد مدى البصريات والهندسة +20%.',
+    environmentalRuleEn: 'High ground amplifies Optics & Geometry reach by +20%.',
+    strategyTipAr: 'سيطر على القبة العليا وتفادَ البقاء في الضباب عند القتال بالضوء.',
+    strategyTipEn: 'Control upper ledges; avoid Optics in thick fog.',
+  },
+  {
+    id: 'arena-crystal-cave',
+    regionId: 'region-astronomy-cosmos',
+    biome: 'cave',
+    nameAr: 'ميدان الكهف البلوري والصوتيات',
+    nameEn: 'Crystal Cave Resonance Chamber',
+    centerX: -24,
+    centerZ: -86,
+    radius: 26,
+    favoredDisciplines: ['language_logic', 'magnetism'],
+    environmentalRuleAr: 'مساحة ضيقة تعكس الموجات وتناسب القتال القريب والمنطق.',
+    environmentalRuleEn: 'Tight cavern favors close-range Magnetism & Cipher reads.',
+    strategyTipAr: 'المراوغة [C] حول أعمدة الكوارتز تكسر خط تصويب المنافس.',
+    strategyTipEn: 'Evade [C] around quartz pillars to break rival sightlines.',
+  },
+  {
+    id: 'arena-bio-harbor',
+    regionId: 'region-bio-island',
+    biome: 'island',
+    nameAr: 'ميناء الجزيرة الحيوية والمصنع',
+    nameEn: 'Bio-Island & Eco-Harbor',
+    centerX: -84,
+    centerZ: 24,
+    radius: 38,
+    favoredDisciplines: ['electricity', 'biology', 'chemistry'],
+    environmentalRuleAr: 'المياه المحيطة ترفع مدى وتوصيل الكهرباء +24%.',
+    environmentalRuleEn: 'Harbor water boosts Electricity conduction +24% and range +18%.',
+    strategyTipAr: 'انتبه للسباحة عند استخدام الكهرباء، واستعن بدروع الأحياء تحت المطر.',
+    strategyTipEn: 'Play river edges for conduction surges; pair Bio sustain in rain.',
+  },
+  {
+    id: 'arena-robotics-hangar',
+    regionId: 'region-tech-city',
+    biome: 'lab',
+    nameAr: 'حظيرة مختبر الروبوتات والطاقة',
+    nameEn: 'Robotics & Energy Lab Hangar',
+    centerX: 32,
+    centerZ: -44,
+    radius: 32,
+    favoredDisciplines: ['electricity', 'language_logic'],
+    environmentalRuleAr: 'منصات معايرة داخلية تتيح شحن الأدوات وتبديل الرنين بسرعة.',
+    environmentalRuleEn: 'Calibrated indoor benches accelerate Overcharge & tactical resets.',
+    strategyTipAr: 'فعّل المعايرة [T] قبل الاشتباك واكسر دروع الخصم بالرنين المضاد [Q].',
+    strategyTipEn: 'Calibrate [T] before engaging and swap resonance [Q] to counter.',
+  },
+  {
+    id: 'arena-sabaean-desert',
+    regionId: 'region-heritage-civilizations',
+    biome: 'desert',
+    nameAr: 'واحة سبأ والصحراء التراثية',
+    nameEn: 'Sabaean Desert Oasis Arena',
+    centerX: 68,
+    centerZ: 66,
+    radius: 36,
+    favoredDisciplines: ['optics', 'mechanics'],
+    environmentalRuleAr: 'رؤية مفتوحة ونسيم صحراوي يعزز الاندفاع الحركي +15%.',
+    environmentalRuleEn: 'Open sun sightlines and desert breeze boost Kinetic play +15%.',
+    strategyTipAr: 'ابنِ حاجزًا هندسيًا عند غياب المباني واستفد من الزوايا الطويلة.',
+    strategyTipEn: 'Deploy hex barriers in open dunes and exploit long angles.',
+  },
+  {
+    id: 'arena-coastal-archipelago',
+    regionId: 'region-bio-island',
+    biome: 'coastal',
+    nameAr: 'الساحل الشرقي وممر الجسور',
+    nameEn: 'Coastal Bridge & River Corridor',
+    centerX: 34,
+    centerZ: 14,
+    radius: 32,
+    favoredDisciplines: ['electricity', 'chemistry'],
+    environmentalRuleAr: 'الجسور تربط الضفتين مع إمكانية الغوص السطحي الآمن للمراوغة.',
+    environmentalRuleEn: 'Bridge lanes meet shallow water for tactical swim/dive repositions.',
+    strategyTipAr: 'استخدم الجسور للالتفاف أو الغطس السطحي لتجاوز خطوط التصويب.',
+    strategyTipEn: 'Cross bridges to flank or duck into shallow water to break lock.',
+  },
+];
+
+export function getCompetitiveArenaById(id: string): CompetitiveArenaDef | undefined {
+  return COMPETITIVE_ARENAS.find((a) => a.id === id);
+}
+
+export function findNearestCompetitiveArena(x: number, z: number): CompetitiveArenaDef {
+  let best = COMPETITIVE_ARENAS[0];
+  let bestScore = Infinity;
+  for (const arena of COMPETITIVE_ARENAS) {
+    const dist = Math.hypot(x - arena.centerX, z - arena.centerZ);
+    const norm = dist / Math.max(1, arena.radius);
+    if (norm < bestScore) {
+      bestScore = norm;
+      best = arena;
+    }
+  }
+  return best;
+}
+
 

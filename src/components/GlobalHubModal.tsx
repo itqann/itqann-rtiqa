@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
 import { MapId } from '../core/catalog';
+import {
+  getServerStatusDisplay,
+  ServerConnectionState,
+} from '../core/deviceAndHudConfig';
 import { MatchMode } from '../core/matchEngine';
 import {
   ClubInfo,
@@ -23,6 +27,8 @@ interface GlobalHubModalProps {
   profile: PlayerProfile;
   onlineAccount: OnlineAccount | null;
   wsConnected: boolean;
+  connectionState?: ServerConnectionState;
+  onRetryConnection?: () => void;
   activeRoom: MultiplayerRoomInfo | null;
   matchmakingQueued?: boolean;
   matchmakingQueueSize?: number;
@@ -65,6 +71,8 @@ export function GlobalHubModal({
   profile,
   onlineAccount,
   wsConnected,
+  connectionState,
+  onRetryConnection,
   activeRoom,
   matchmakingQueued = false,
   matchmakingQueueSize = 0,
@@ -136,6 +144,7 @@ export function GlobalHubModal({
   }, [onlineAccount]);
 
   useEffect(() => {
+    if (!wsConnected) return;
     let active = true;
     const load = async () => {
       if (tab === 'rooms') {
@@ -183,7 +192,7 @@ export function GlobalHubModal({
     return () => {
       active = false;
     };
-  }, [tab, activeRoom]);
+  }, [tab, activeRoom, wsConnected]);
 
   const myPlayerInRoom = activeRoom?.players.find((p) => p.id === onlineAccount?.id);
   const isHost = Boolean(activeRoom && onlineAccount && activeRoom.hostId === onlineAccount.id);
@@ -213,9 +222,35 @@ export function GlobalHubModal({
               {L('مركز رتقاء العالمي للتنافس والمجتمع', 'Rtiqa Global Competitive Hub')}
             </h2>
             <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-300 font-mono-num">
-              <span className={wsConnected ? 'font-bold text-emerald-300' : 'font-bold text-amber-300'}>
-                {wsConnected ? L('متصل بالخادم المباشر', 'Live Server Connected') : L('جاري الاتصال بالخادم...', 'Connecting to Live Server...')}
-              </span>
+              {(() => {
+                const effectiveState: ServerConnectionState =
+                  connectionState ?? (wsConnected ? 'online' : 'offline_unreachable');
+                const status = getServerStatusDisplay(effectiveState, arabic);
+                return (
+                  <>
+                    <span
+                      className={`font-bold ${
+                        status.tone === 'ok'
+                          ? 'text-emerald-300'
+                          : status.tone === 'checking'
+                            ? 'text-sky-200'
+                            : 'text-amber-300'
+                      }`}
+                    >
+                      {status.label}
+                    </span>
+                    {status.canRetry && onRetryConnection && (
+                      <button
+                        type="button"
+                        onClick={onRetryConnection}
+                        className="cursor-pointer rounded border border-amber-300/50 bg-amber-500/20 px-2 py-0.5 font-sans text-[10px] font-bold text-amber-100 hover:bg-amber-500/35"
+                      >
+                        {L('إعادة الاتصال', 'Retry')}
+                      </button>
+                    )}
+                  </>
+                );
+              })()}
               {liveWorld && (
                 <>
                   <span>·</span>
@@ -668,7 +703,7 @@ export function GlobalHubModal({
                       </button>
                       <button
                         type="button"
-                        disabled={registered || !onlineAccount}
+                        disabled={registered || !onlineAccount || !wsConnected}
                         onClick={async () => {
                           const ok = await onlineClient.registerTournament(t.id);
                           if (ok) {
@@ -677,7 +712,7 @@ export function GlobalHubModal({
                             setTournaments(await onlineClient.fetchTournaments());
                           }
                         }}
-                        className={`cursor-pointer rounded-lg px-4 py-2 text-xs font-extrabold ${
+                        className={`cursor-pointer rounded-lg px-4 py-2 text-xs font-extrabold disabled:cursor-not-allowed disabled:opacity-45 ${
                           registered ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40' : 'bg-amber-400 text-slate-950 hover:bg-amber-300'
                         }`}
                       >
@@ -732,6 +767,7 @@ export function GlobalHubModal({
                   />
                   <button
                     type="button"
+                    disabled={!wsConnected || friendInput.trim().length < 4}
                     onClick={async () => {
                       const ok = await onlineClient.addFriend(friendInput);
                       if (ok) {
@@ -742,7 +778,7 @@ export function GlobalHubModal({
                         showToast(L('لم يتم العثور على المعرّف', 'Explorer ID not found'));
                       }
                     }}
-                    className="cursor-pointer rounded bg-teal-500 px-3 py-1.5 text-xs font-bold text-slate-950"
+                    className="cursor-pointer rounded bg-teal-500 px-3 py-1.5 text-xs font-bold text-slate-950 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     {L('إضافة', 'Add')}
                   </button>
@@ -782,6 +818,7 @@ export function GlobalHubModal({
                   />
                   <button
                     type="button"
+                    disabled={!wsConnected || clubName.trim().length < 2}
                     onClick={async () => {
                       if (clubName.trim().length < 2) return;
                       const ok = await onlineClient.createClub(clubName, clubTag, '');
@@ -792,7 +829,7 @@ export function GlobalHubModal({
                         showToast(L('تم إنشاء النادي!', 'Club created!'));
                       }
                     }}
-                    className="cursor-pointer rounded bg-amber-400 px-3 py-1.5 text-xs font-bold text-slate-950"
+                    className="cursor-pointer rounded bg-amber-400 px-3 py-1.5 text-xs font-bold text-slate-950 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     {L('إنشاء', 'Create')}
                   </button>
@@ -812,7 +849,7 @@ export function GlobalHubModal({
                         </div>
                         <button
                           type="button"
-                          disabled={joined}
+                          disabled={joined || !wsConnected}
                           onClick={async () => {
                             const ok = await onlineClient.joinClub(c.id);
                             if (ok) {
@@ -821,7 +858,7 @@ export function GlobalHubModal({
                               showToast(L('تم الانضمام للنادي!', 'Joined club!'));
                             }
                           }}
-                          className={`cursor-pointer rounded px-2.5 py-1 text-[10px] font-bold ${
+                          className={`cursor-pointer rounded px-2.5 py-1 text-[10px] font-bold disabled:cursor-not-allowed disabled:opacity-45 ${
                             joined ? 'bg-emerald-500/25 text-emerald-300' : 'bg-sky-500 text-slate-950'
                           }`}
                         >
@@ -857,6 +894,7 @@ export function GlobalHubModal({
                     ) : qualified ? (
                       <button
                         type="button"
+                        disabled={!wsConnected}
                         onClick={async () => {
                           const res = await onlineClient.claimDailyEvent(ev.id);
                           if (res.ok) {
@@ -867,7 +905,7 @@ export function GlobalHubModal({
                             showToast(L('تعذر استلام المكافأة الآن', 'Could not claim reward yet'));
                           }
                         }}
-                        className="cursor-pointer rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-amber-300"
+                        className="cursor-pointer rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         {L('استلام المكافأة', 'Claim Reward')}
                       </button>
@@ -910,11 +948,12 @@ export function GlobalHubModal({
                   </select>
                   <button
                     type="button"
+                    disabled={!wsConnected}
                     onClick={async () => {
                       await onUpdateAccount(nameInput, ageBracket);
                       showToast(L('تم تحديث الملف بنجاح!', 'Profile updated!'));
                     }}
-                    className="cursor-pointer rounded bg-teal-500 px-3 py-2 text-xs font-extrabold text-slate-950 hover:bg-teal-400"
+                    className="cursor-pointer rounded bg-teal-500 px-3 py-2 text-xs font-extrabold text-slate-950 hover:bg-teal-400 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     {L('حفظ الاسم', 'Save Name')}
                   </button>
@@ -972,6 +1011,7 @@ export function GlobalHubModal({
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
+                    disabled={!wsConnected}
                     onClick={async () => {
                       const res = await onlineClient.registerPermanentAccount({
                         handle: handleInput,
@@ -988,12 +1028,13 @@ export function GlobalHubModal({
                         showToast(L('تأكد من اسم المستخدم وكلمة مرور قوية (8+ أحرف)', `Error: ${res.error || 'failed'}`));
                       }
                     }}
-                    className="cursor-pointer rounded bg-teal-500 px-3 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-teal-400"
+                    className="cursor-pointer rounded bg-teal-500 px-3 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-teal-400 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     {L('حفظ / ترقية الحساب', 'Save / Upgrade')}
                   </button>
                   <button
                     type="button"
+                    disabled={!wsConnected}
                     onClick={async () => {
                       const res = await onlineClient.loginPermanentAccount(handleInput, passwordInput);
                       if (res.ok) {
@@ -1004,7 +1045,7 @@ export function GlobalHubModal({
                         showToast(L('بيانات الدخول غير صحيحة', 'Invalid credentials'));
                       }
                     }}
-                    className="cursor-pointer rounded border border-teal-400/50 bg-teal-500/15 px-3 py-1.5 text-xs font-bold text-teal-200 hover:bg-teal-500/25"
+                    className="cursor-pointer rounded border border-teal-400/50 bg-teal-500/15 px-3 py-1.5 text-xs font-bold text-teal-200 hover:bg-teal-500/25 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     {L('دخول لحساب محفوظ', 'Sign In')}
                   </button>
@@ -1036,6 +1077,7 @@ export function GlobalHubModal({
                       />
                       <button
                         type="button"
+                        disabled={!wsConnected}
                         onClick={async () => {
                           const res = await onlineClient.recoverPermanentAccount({
                             handle: handleInput,
@@ -1053,7 +1095,7 @@ export function GlobalHubModal({
                             showToast(L('تحقق من الاسم ورمز الاستعادة وكلمة المرور الجديدة', `Recovery failed (${res.error || 'error'})`));
                           }
                         }}
-                        className="cursor-pointer rounded bg-amber-500 px-3 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-amber-400"
+                        className="cursor-pointer rounded bg-amber-500 px-3 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         {L('تغيير كلمة المرور الآن', 'Reset Password')}
                       </button>
@@ -1076,6 +1118,7 @@ export function GlobalHubModal({
                       />
                       <button
                         type="button"
+                        disabled={!wsConnected}
                         onClick={async () => {
                           const res = await onlineClient.submitSafetyAppeal(appealReason);
                           if (res.ok) {
@@ -1086,7 +1129,7 @@ export function GlobalHubModal({
                             showToast(L('تعذر إرسال الاعتراض', `Appeal error (${res.error || 'failed'})`));
                           }
                         }}
-                        className="cursor-pointer rounded border border-amber-400/50 bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-100 hover:bg-amber-500/30"
+                        className="cursor-pointer rounded border border-amber-400/50 bg-amber-500/20 px-3 py-1.5 text-xs font-bold text-amber-100 hover:bg-amber-500/30 disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         {L('إرسال اعتراض', 'Submit Appeal')}
                       </button>
@@ -1142,6 +1185,7 @@ export function GlobalHubModal({
                   />
                   <button
                     type="button"
+                    disabled={!wsConnected}
                     onClick={async () => {
                       const res = await onlineClient.submitSafetyReport({
                         category: reportCategory,
@@ -1158,7 +1202,7 @@ export function GlobalHubModal({
                         showToast(L('تعذر إرسال البلاغ (تحقق من التفاصيل أو انتظر قليلًا)', `Could not submit (${res.error || 'error'})`));
                       }
                     }}
-                    className="cursor-pointer rounded border border-rose-400/40 bg-rose-500/20 px-3 py-2 text-xs font-bold text-rose-100 hover:bg-rose-500/30"
+                    className="cursor-pointer rounded border border-rose-400/40 bg-rose-500/20 px-3 py-2 text-xs font-bold text-rose-100 hover:bg-rose-500/30 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     {L('إرسال البلاغ', 'Send Report')}
                   </button>

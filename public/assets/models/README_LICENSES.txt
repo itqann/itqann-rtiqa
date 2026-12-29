@@ -21,3 +21,9 @@ Included Assets:
 
 Date bundled: 2026-12-25.
 Zero CC-BY-NC, CC-BY-SA, watermarked, or proprietary/Mixamo files are included.
+
+Phase 17 Procedural PBR & Shaders (Original Code, Commercial-Safe):
+- src/world/shaders.ts      — Original Rayleigh/Mie dual-cloud sky dome & caustic Fresnel water GLSL.
+- src/world/textures.ts     — Original canvas albedo/bump maps (meadow grass, limestone, wood, asphalt, glass).
+- src/world/RtiqaWorldEngine.ts — Original instanced meadow flora, home architectural trim, & clearcoat vehicle materials.
+

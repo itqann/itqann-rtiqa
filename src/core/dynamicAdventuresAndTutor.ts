@@ -259,6 +259,11 @@ export interface LossDiagnosisReport {
   guidedHintEn: string;
   rematchTipAr: string;
   rematchTipEn: string;
+  strengthsAr?: string[];
+  strengthsEn?: string[];
+  strategicCounterDiscipline?: ScientificDiscipline;
+  antiLeechNoteAr?: string;
+  antiLeechNoteEn?: string;
 }
 
 export function disciplineToDomain(disc: ScientificDiscipline): KnowledgeDomainId {
@@ -312,10 +317,29 @@ export function diagnoseCombatOutcome(input: {
 
   const reasonsAr: string[] = [];
   const reasonsEn: string[] = [];
+  const strengthsAr: string[] = [];
+  const strengthsEn: string[] = [];
+  const counterDisc = DISCIPLINE_META[input.rivalDiscipline].weakTo;
 
-  if (input.accuracy < 0.72) {
+  if (input.accuracy >= 0.72) {
+    strengthsAr.push(`دقة علمية ممتازة (${Math.round(input.accuracy * 100)}%) — استمر في تثبيت الفهم العملي.`);
+    strengthsEn.push(`Strong scientific accuracy (${Math.round(input.accuracy * 100)}%) — keep reinforcing core concepts.`);
+  } else {
     reasonsAr.push(`دقة التطبيق العلمي (${Math.round(input.accuracy * 100)}%) كانت أقل من عتبة التفوّق (72%).`);
     reasonsEn.push(`Application accuracy (${Math.round(input.accuracy * 100)}%) fell below mastery threshold (72%).`);
+  }
+
+  if (input.overcharged) {
+    strengthsAr.push('أحسنت استخدام معايرة المختبر الميداني قبل الاشتباك.');
+    strengthsEn.push('Good use of Field Lab Calibration before engaging.');
+  }
+  if (input.elevated && (input.playerDiscipline === 'optics' || input.playerDiscipline === 'math_geo')) {
+    strengthsAr.push('استغلال ذكي للأفضلية الهندسية فوق المرتفعات.');
+    strengthsEn.push('Smart use of high-ground terrain advantage.');
+  }
+  if (input.inWater && input.playerDiscipline === 'electricity') {
+    strengthsAr.push('توظيف موصلية الماء لصالح قدرات الكهرباء.');
+    strengthsEn.push('Effective water conduction positioning for Electricity.');
   }
 
   if (domainMastery.completedNodes < 2) {
@@ -342,6 +366,10 @@ export function diagnoseCombatOutcome(input: {
     reasonsAr.push(`المنافس في تخصص «${DISCIPLINE_META[input.rivalDiscipline].nameAr}» استغل سرعة الإيقاع أو التغطية.`);
     reasonsEn.push(`Rival in ${DISCIPLINE_META[input.rivalDiscipline].nameEn} capitalized on pacing or terrain cover.`);
   }
+  if (strengthsAr.length === 0) {
+    strengthsAr.push('مشاركتك المباشرة تمنحك خبرة تكتيكية لاكتشاف أسلوبك العلمي المناسب.');
+    strengthsEn.push('Active participation builds real tactical awareness of your specialty.');
+  }
 
   return {
     id: `diag-${Date.now()}`,
@@ -349,18 +377,23 @@ export function diagnoseCombatOutcome(input: {
     playerDiscipline: input.playerDiscipline,
     rivalDiscipline: input.rivalDiscipline,
     weather: input.weather,
-    headlineAr: 'تحليل «رافق» بعد المواجهة: خطتك للعودة أقوى',
-    headlineEn: 'Rafeq Post-Clash Diagnosis: Your Path to Rematch',
+    headlineAr: 'تحليل «رافق» بعد المواجهة: خطتك للتحسين',
+    headlineEn: 'Rafeq Post-Clash Diagnosis: Strengths & Growth Plan',
     reasonsAr,
     reasonsEn,
+    strengthsAr,
+    strengthsEn,
+    strategicCounterDiscipline: counterDisc,
+    antiLeechNoteAr:
+      'قاعدة الإتقان العادل: الفوز بالمواجهة أو إكمال زميل للمهمة لا يمنحك الإتقان التلقائي — الإتقان يُكتسب فقط بحل المفهوم وتطبيقه بنفسك.',
+    antiLeechNoteEn:
+      'Fair Mastery Rule: Winning a clash or letting a teammate finish never auto-grants mastery — solve and apply concepts personally.',
     recommendedDomainId: domainId,
     recommendedNodeId: nextUnfinished.id,
     guidedHintAr: `ابدأ بمراجعة «${nextUnfinished.titleAr}»: ${nextUnfinished.challenge.hintAr}`,
     guidedHintEn: `Practice "${nextUnfinished.titleEn}" first: ${nextUnfinished.challenge.hintEn}`,
-    rematchTipAr:
-      'نصيحة المواجهة: اضغط [Q] لمطابقة الرنين المضاد، واستغل الارتفاع أو الماء لصالح أداتك، ثم أعد التحدي!',
-    rematchTipEn:
-      'Rematch Tip: Cycle [Q] for elemental counter, use High Ground/Water terrain bonuses, and challenge again!',
+    rematchTipAr: `التخصص المضاد الأنسب ضد «${DISCIPLINE_META[input.rivalDiscipline].nameAr}» هو «${DISCIPLINE_META[counterDisc].nameAr}». استغل التضاريس ثم أعد المحاولة!`,
+    rematchTipEn: `Best scientific counter against ${DISCIPLINE_META[input.rivalDiscipline].nameEn} is ${DISCIPLINE_META[counterDisc].nameEn}. Leverage terrain and rematch!`,
   };
 }
 

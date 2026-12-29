@@ -345,6 +345,13 @@ export function RobotArenaPanel({ profile, L, onUpdateProfile, onFlash }: RobotA
           <div className="py-3 text-center text-xs text-slate-400">
             {L('جاري تحميل الروبوتات العالمية...', 'Loading global arena bots...')}
           </div>
+        ) : arenaBots.length === 0 ? (
+          <div className="rounded-lg border border-slate-700/60 bg-slate-950/50 p-3 text-xs text-slate-300">
+            {L(
+              'الساحة العالمية غير متاحة في الوضع المحلي — تدريب «رافق» وتجارب المواقف الجديدة أعلاه تعمل بالكامل دون إنترنت.',
+              'Global Arena requires a live server connection — local Rafeq doctrine training & novel tests above work offline.',
+            )}
+          </div>
         ) : (
           <div className="grid gap-2 sm:grid-cols-2">
             {arenaBots.map((bot) => {

@@ -212,7 +212,7 @@ export const InteractiveCompetitionModal: React.FC<InteractiveCompetitionModalPr
                   : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
               }`}
             >
-              {L(t.labelAr, t.labelEn)} ({t.ageRange})
+              {L(t.labelAr, t.labelEn)} ({L(t.skillBadgeAr, t.skillBadgeEn)})
             </button>
           ))}
         </div>

@@ -37,6 +37,7 @@ import {
   getCitizenStudyTip,
 } from './livingWorldJourneyEngine';
 import { DISCIPLINE_META, ScientificDiscipline } from './scientificCombatEngine';
+import { evaluateFieldCraft, FieldCraftSchematic } from './engineeringLabEngine';
 import {
   getTacticalMechanic,
   inferDisciplineFromTool,
@@ -1927,6 +1928,82 @@ export class MatchEngine {
     return true;
   }
 
+  public craftFieldSchematic(schematicId: string): {
+    ok: boolean;
+    reason?: 'not_found' | 'not_enough_coins' | 'not_enough_tools' | 'no_player';
+    schematic?: FieldCraftSchematic;
+  } {
+    const p = this.getPlayer();
+    if (!p || p.status !== 'alive') return { ok: false, reason: 'no_player' };
+    const result = evaluateFieldCraft({
+      schematicId,
+      coinsInMatch: this.coinsInMatch,
+      toolCount: p.tools.length,
+    });
+    if (!result.ok || !result.schematic) {
+      return { ok: false, reason: result.reason, schematic: result.schematic };
+    }
+    this.coinsInMatch = result.remainingCoins;
+    const sc = result.schematic;
+    // Strictly temporary in-match effect (never modifies permanent Home items or mastery XP)
+    if (sc.effectKind === 'shield_cell') {
+      p.shieldCells += 1;
+      this.pulseFx.push({
+        id: nextUid('fcsh'),
+        kind: 'shield',
+        x: p.x,
+        y: p.y + 1.0,
+        z: p.z,
+        maxRadius: 2.4,
+        color: '#38bdf8',
+        ttl: 0.48,
+        maxTtl: 0.48,
+      });
+    } else if (sc.effectKind === 'focus_pack') {
+      p.focusPacks += 1;
+      this.pulseFx.push({
+        id: nextUid('fcfc'),
+        kind: 'drone',
+        x: p.x,
+        y: p.y + 1.0,
+        z: p.z,
+        maxRadius: 2.4,
+        color: '#10b981',
+        ttl: 0.48,
+        maxTtl: 0.48,
+      });
+    } else if (sc.effectKind === 'hex_barrier') {
+      p.shieldActiveTimer = Math.max(p.shieldActiveTimer, 3.6);
+      p.shield = Math.min(p.maxShield, p.shield + Math.round(p.maxShield * result.effectiveBonusCap));
+      this.pulseFx.push({
+        id: nextUid('fchx'),
+        kind: 'shield',
+        x: p.x,
+        y: p.y + 1.1,
+        z: p.z,
+        maxRadius: 3.1,
+        color: '#a78bfa',
+        ttl: 0.55,
+        maxTtl: 0.55,
+      });
+    } else if (sc.effectKind === 'prism_boost') {
+      this.overchargeTimer = Math.max(this.overchargeTimer, 6.0);
+      this.pulseFx.push({
+        id: nextUid('fcpr'),
+        kind: 'optics',
+        x: p.x,
+        y: p.y + 1.1,
+        z: p.z,
+        maxRadius: 3.0,
+        color: '#fbbf24',
+        ttl: 0.52,
+        maxTtl: 0.52,
+      });
+    }
+    playSfx(() => soundEngine.playRigLock());
+    return { ok: true, schematic: sc };
+  }
+
   public toggleCarryTeammate(): boolean {
     const p = this.getPlayer();
     if (!p || p.status !== 'alive') return false;
@@ -3110,16 +3187,57 @@ export class MatchEngine {
                 Math.hypot(r.x - e.x, r.z - e.z) < 20,
             );
 
-        // Scholar & Strategist bots react ONLY to the rival's visible resonance ring
+        // Scholar & Strategist bots react ONLY to visible weather & the rival's visible resonance ring
         if (visibleRival && (e.aiArchetype === 'scholar' || e.aiArchetype === 'strategist')) {
-          const bestCounter: ResonanceElement =
+          let bestCounter: ResonanceElement =
             visibleRival.resonance === 'optics'
               ? 'physics'
               : visibleRival.resonance === 'energy'
                 ? 'optics'
                 : 'energy';
+          // Weather-aware fair adaptation (uses publicly visible weather only)
+          if (this.weather === 'rain' && visibleRival.resonance !== 'energy') {
+            bestCounter = 'energy';
+          } else if (this.weather === 'fog' && bestCounter === 'optics') {
+            bestCounter = 'physics';
+          }
           if (e.resonance !== bestCounter && Math.random() < dt * 0.45) {
             e.resonance = bestCounter;
+          }
+        }
+
+        // Fair tactical retreat when Focus falls critically low (<32%) and rival is close
+        if (
+          visibleRival &&
+          e.focus / Math.max(1, e.maxFocus) < 0.32 &&
+          Math.hypot(visibleRival.x - e.x, visibleRival.z - e.z) < 16
+        ) {
+          const rx = e.x - visibleRival.x;
+          const rz = e.z - visibleRival.z;
+          const rDist = Math.hypot(rx, rz) || 1;
+          const retreatTarget = resolveWorldCollisions(
+            e.x + (rx / rDist) * 2.6 * dt,
+            e.z + (rz / rDist) * 2.6 * dt,
+            0.55,
+            WORLD_HALF_SIZE - 2,
+            e.y,
+          );
+          e.x = retreatTarget.x;
+          e.z = retreatTarget.z;
+          if (e.shieldCells > 0 && e.shield < e.maxShield * 0.65) {
+            e.shieldCells -= 1;
+            e.shield = Math.min(e.maxShield, e.shield + 45);
+            this.pulseFx.push({
+              id: nextUid('airc'),
+              kind: 'shield',
+              x: e.x,
+              y: e.y + 1.0,
+              z: e.z,
+              maxRadius: 2.3,
+              color: '#38bdf8',
+              ttl: 0.45,
+              maxTtl: 0.45,
+            });
           }
         }
 

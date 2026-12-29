@@ -34,6 +34,9 @@ export function CharacterStudioModal({
     { id: 'beret', ar: 'بيريه', en: 'Beret' },
     { id: 'helmet', ar: 'خوذة', en: 'Helmet' },
     { id: 'visor', ar: 'خوذة فضاء', en: 'Visor' },
+    { id: 'keffiyeh', ar: 'كوفية وعقال', en: 'Keffiyeh' },
+    { id: 'hijab', ar: 'حجاب أنيق', en: 'Hijab' },
+    { id: 'straw-hat', ar: 'قبعة رحالة', en: 'Sun Hat' },
   ];
 
   const eyewearOptions: { id: EyewearId; ar: string; en: string }[] = [
@@ -54,11 +57,11 @@ export function CharacterStudioModal({
     : BUDDY_SKIN_OPTIONS;
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-end p-4">
-      <div
-        dir={arabic ? 'rtl' : 'ltr'}
-        className="rtiqa-scroll pointer-events-auto max-h-[88vh] w-full max-w-[375px] overflow-y-auto rounded-xl border border-teal-400/30 bg-[#0e1f27]/95 p-5 shadow-2xl"
-      >
+    <div
+      dir={arabic ? 'rtl' : 'ltr'}
+      className="pointer-events-none fixed inset-0 z-50 flex items-center justify-end px-3 pt-16 pb-24 sm:px-4 sm:pt-20 sm:pb-28"
+    >
+      <div className="rtiqa-scroll pointer-events-auto max-h-full w-full max-w-[375px] overflow-y-auto rounded-xl border border-teal-400/35 bg-[#0e1f27]/97 p-4 shadow-2xl sm:p-5">
         <div className="flex items-center justify-between border-b border-slate-700/60 pb-3">
           <h2 className="text-lg font-bold text-slate-50">
             {arabic ? 'تخصيص الشخصية والمعدات' : 'Explorer Studio'}

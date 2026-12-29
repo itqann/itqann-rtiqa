@@ -398,6 +398,27 @@ const CORE_RIGS: readonly InWorldRigDef[] = [
     rewardXp: 85,
     rewardShield: 40,
   },
+  {
+    id: 'rig-cave-crystal',
+    kind: 'quantum_phase',
+    discipline: 'optics',
+    buildingId: 'cave-geology',
+    x: -24.0,
+    z: -86.2,
+    titleAr: 'رنان البلورات والضوء (الكهف الجيولوجي)',
+    titleEn: 'Crystal Cave Quartz Optical Resonator',
+    promptAr: 'تردد الكوارتز الصافي 36 Hz — اضبط طور الرنين لفك خريطة الكهف!',
+    promptEn: 'Pure quartz resonance sits at 36 Hz — tune the optical crystal ring!',
+    unit: 'Hz',
+    minVal: 12,
+    maxVal: 72,
+    step: 4,
+    defaultVal: 16,
+    targetVal: 36,
+    tolerance: 4,
+    rewardXp: 70,
+    rewardShield: 34,
+  },
 ];
 
 for (const rig of CORE_RIGS) RIG_REGISTRY.set(rig.id, rig);

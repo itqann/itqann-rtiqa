@@ -57,7 +57,7 @@ import {
   WeaknessStatsMap,
 } from './dynamicAdventuresAndTutor';
 
-export type GraphicsQuality = 'low' | 'medium' | 'high' | 'ultra';
+export type GraphicsQuality = 'low' | 'medium' | 'high' | 'ultra' | 'auto';
 export type TimeMode = 'auto' | 'dawn' | 'noon' | 'sunset' | 'night';
 
 export interface PlayerHomeState {
@@ -86,6 +86,7 @@ export interface PlayerProfile {
   badges: string[];
   appearance: ExplorerAppearance;
   difficulty: DifficultyLevel;
+  ageBracket: 'child' | 'teen' | 'adult';
   homeState: PlayerHomeState;
   unlockedSkills: string[];
   storyProgress: Record<string, StoryProgressEntry>;
@@ -105,6 +106,10 @@ export interface PlayerProfile {
   timeMode: TimeMode;
   weatherMode: 'auto' | 'clear' | 'rain' | 'breeze' | 'fog';
   audioMuted: boolean;
+  audioMaster?: number;
+  audioSfx?: number;
+  audioMusic?: number;
+  audioTutorVoice?: number;
   touchScale: number;
   touchOpacity: number;
   touchHandedness: 'right' | 'left';
@@ -162,6 +167,7 @@ export function createDefaultProfile(): PlayerProfile {
     badges: [],
     appearance: { ...DEFAULT_APPEARANCE },
     difficulty: 'scholar',
+    ageBracket: 'child',
     homeState: createDefaultHomeState(),
     unlockedSkills: [],
     storyProgress: {},
@@ -181,6 +187,10 @@ export function createDefaultProfile(): PlayerProfile {
     timeMode: 'auto',
     weatherMode: 'auto',
     audioMuted: false,
+    audioMaster: 0.8,
+    audioSfx: 0.85,
+    audioMusic: 0.55,
+    audioTutorVoice: 0.9,
     touchScale: 1.0,
     touchOpacity: 0.85,
     touchHandedness: 'right',
@@ -258,6 +268,8 @@ export function parseProfilePayload(raw: string | null): PlayerProfile {
 
     const difficulty: DifficultyLevel =
       parsed.difficulty === 'explorer' || parsed.difficulty === 'master' ? parsed.difficulty : 'scholar';
+    const ageBracket: 'child' | 'teen' | 'adult' =
+      parsed.ageBracket === 'teen' || parsed.ageBracket === 'adult' ? parsed.ageBracket : 'child';
 
     return {
       version: 3,
@@ -273,6 +285,7 @@ export function parseProfilePayload(raw: string | null): PlayerProfile {
       badges: Array.isArray(parsed.badges) ? parsed.badges.filter((b): b is string => typeof b === 'string').slice(0, 32) : [],
       appearance,
       difficulty,
+      ageBracket,
       homeState,
       unlockedSkills: Array.isArray(parsed.unlockedSkills)
         ? Array.from(new Set(parsed.unlockedSkills.filter((s): s is string => typeof s === 'string'))).slice(0, 24)
@@ -345,7 +358,8 @@ export function parseProfilePayload(raw: string | null): PlayerProfile {
       graphics:
         parsed.graphics === 'low' ||
         parsed.graphics === 'high' ||
-        parsed.graphics === 'ultra'
+        parsed.graphics === 'ultra' ||
+        parsed.graphics === 'auto'
           ? parsed.graphics
           : 'medium',
       timeMode:
@@ -363,6 +377,22 @@ export function parseProfilePayload(raw: string | null): PlayerProfile {
           ? parsed.weatherMode
           : 'auto',
       audioMuted: typeof parsed.audioMuted === 'boolean' ? parsed.audioMuted : false,
+      audioMaster:
+        typeof parsed.audioMaster === 'number' && Number.isFinite(parsed.audioMaster)
+          ? Math.max(0, Math.min(1, parsed.audioMaster))
+          : 0.8,
+      audioSfx:
+        typeof parsed.audioSfx === 'number' && Number.isFinite(parsed.audioSfx)
+          ? Math.max(0, Math.min(1, parsed.audioSfx))
+          : 0.85,
+      audioMusic:
+        typeof parsed.audioMusic === 'number' && Number.isFinite(parsed.audioMusic)
+          ? Math.max(0, Math.min(1, parsed.audioMusic))
+          : 0.55,
+      audioTutorVoice:
+        typeof parsed.audioTutorVoice === 'number' && Number.isFinite(parsed.audioTutorVoice)
+          ? Math.max(0, Math.min(1, parsed.audioTutorVoice))
+          : 0.9,
       touchScale:
         typeof parsed.touchScale === 'number' && Number.isFinite(parsed.touchScale)
           ? Math.max(0.7, Math.min(1.4, parsed.touchScale))
@@ -457,6 +487,8 @@ export function unlockBadges(profile: PlayerProfile): string[] {
   if (profile.robotTraining.arenaWins >= 1) earned.add('arena-strategist');
   if (profile.solvedScenarios.length >= 2) earned.add('ai-trainer');
   if (Object.values(profile.expeditionProgress).some((st) => st >= 2)) earned.add('grand-explorer');
+  if ((profile.disciplineMastery.language_logic?.stagesCompleted.length ?? 0) >= 1) earned.add('foundations-reader');
+  if (profile.homeState.completedQuests.includes('quest-crystal-cave')) earned.add('crystal-geologist');
   return Array.from(earned);
 }
 
@@ -467,6 +499,15 @@ export function computeEarnedTrophies(profile: PlayerProfile): string[] {
   if (profile.wins >= 1) trophies.add('trophy-champion-cup');
   if (profile.homeState.discoveredRelics.length >= 3) trophies.add('trophy-relic-hunter');
   if (profile.rescues >= 1 || profile.homeState.completedQuests.length >= 1) trophies.add('trophy-rescuer-star');
+  if ((profile.disciplineMastery.language_logic?.stagesCompleted.length ?? 0) >= 1) {
+    trophies.add('trophy-foundations-reader');
+  }
+  if (
+    profile.homeState.completedQuests.includes('quest-crystal-cave') ||
+    profile.homeState.discoveredRelics.includes('relic-crystal-quartz')
+  ) {
+    trophies.add('trophy-crystal-geologist');
+  }
   return Array.from(trophies);
 }
 

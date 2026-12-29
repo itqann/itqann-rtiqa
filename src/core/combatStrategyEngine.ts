@@ -8,7 +8,7 @@
  */
 
 import { WeatherKind } from './catalog';
-import { ScientificDiscipline } from './scientificCombatEngine';
+import { DISCIPLINE_META, ScientificDiscipline } from './scientificCombatEngine';
 import { evaluateEnvironmentModifiers } from './combatEnvironmentAndSynergy';
 import { getInventionDeployEffect } from './inWorldSimulationEngine';
 
@@ -33,6 +33,10 @@ export interface DisciplinePlaystyleSpec {
   readonly counteredBy: ScientificDiscipline;
   readonly preferredRangeM: readonly [number, number];
   readonly accentHex: string;
+  readonly realFactAr: string;
+  readonly realFactEn: string;
+  readonly gameEffectAr: string;
+  readonly gameEffectEn: string;
 }
 
 export const DISCIPLINE_PLAYSTYLES: Readonly<Record<ScientificDiscipline, DisciplinePlaystyleSpec>> = {
@@ -43,10 +47,14 @@ export const DISCIPLINE_PLAYSTYLES: Readonly<Record<ScientificDiscipline, Discip
     roleLabelEn: 'Conductor Striker',
     signatureAr: 'يتضاعف مداه وطاقته في الماء والمطر مع نبضة قوسية سريعة.',
     signatureEn: 'Amplifies reach & voltage across water and rain with fast chain arcs.',
-    counters: 'mechanics',
-    counteredBy: 'math_geo',
+    counters: DISCIPLINE_META.electricity.beats,
+    counteredBy: DISCIPLINE_META.electricity.weakTo,
     preferredRangeM: [6, 15],
     accentHex: '#38bdf8',
+    realFactAr: 'حقيقة علمية: الماء الذي يحوي أملاحًا يوصل التيار، وقانون أوم يربط الجهد والمقاومة والتيار.',
+    realFactEn: 'Real Science: Dissolved-ion water conducts current; Ohm’s law governs V = I × R.',
+    gameEffectAr: 'مؤثر خيالي: القوس الضوئي المضيء تمثيل تعليمي آمن لإضعاف الدروع دون إصابة.',
+    gameEffectEn: 'Game Effect: Glowing arc pulses are safe visual cues for shield drainage.',
   },
   optics: {
     discipline: 'optics',
@@ -55,10 +63,14 @@ export const DISCIPLINE_PLAYSTYLES: Readonly<Record<ScientificDiscipline, Discip
     roleLabelEn: 'Spectral Ranger',
     signatureAr: 'أفضل مدى فوق المرتفعات مع ومضة تعمية تكتيكية للمهاجمين.',
     signatureEn: 'Peak range from high ground with blinding tactical prism flashes.',
-    counters: 'biology',
-    counteredBy: 'language_logic',
+    counters: DISCIPLINE_META.optics.beats,
+    counteredBy: DISCIPLINE_META.optics.weakTo,
     preferredRangeM: [10, 22],
     accentHex: '#fbbf24',
+    realFactAr: 'حقيقة علمية: زاوية الانعكاس تساوي زاوية السقوط، والضباب يشتت الشعاع الضوئي.',
+    realFactEn: 'Real Science: Angle of reflection equals incidence; fog scatters straight beams.',
+    gameEffectAr: 'مؤثر خيالي: ومضة المنشور التكتيكية تكشف المسار بصريًا داخل الساحة فقط.',
+    gameEffectEn: 'Game Effect: Prism flashes stylize optical sightlines safely inside the arena.',
   },
   chemistry: {
     discipline: 'chemistry',
@@ -67,10 +79,14 @@ export const DISCIPLINE_PLAYSTYLES: Readonly<Record<ScientificDiscipline, Discip
     roleLabelEn: 'Reaction Controller',
     signatureAr: 'يُضعف الدروع بسحب متعادلة آمنة ويوسع سيطرة الممرات.',
     signatureEn: 'Softens shields with balanced pH mist zones to control lanes.',
-    counters: 'math_geo',
-    counteredBy: 'mechanics',
+    counters: DISCIPLINE_META.chemistry.beats,
+    counteredBy: DISCIPLINE_META.chemistry.weakTo,
     preferredRangeM: [5, 13],
     accentHex: '#a78bfa',
+    realFactAr: 'حقيقة علمية: المحلول المتعادل يكون عند pH 7.0 والمطر يخفف تركيز المحاليل.',
+    realFactEn: 'Real Science: Neutral pH is 7.0 and dilution lowers aqueous concentration.',
+    gameEffectAr: 'مؤثر خيالي: سحابة التعادل الملونة لا تمثل أي مادة كيميائية خطرة.',
+    gameEffectEn: 'Game Effect: Colored neutral mist zones are non-hazardous visual metaphors.',
   },
   magnetism: {
     discipline: 'magnetism',
@@ -79,10 +95,14 @@ export const DISCIPLINE_PLAYSTYLES: Readonly<Record<ScientificDiscipline, Discip
     roleLabelEn: 'Magnetic Brawler',
     signatureAr: 'يجذب أو يبعد الخصوم لتكسير تمركزهم وحماية الزملاء.',
     signatureEn: 'Pulls or repels foes to shatter positioning and peel for teammates.',
-    counters: 'electricity',
-    counteredBy: 'chemistry',
+    counters: DISCIPLINE_META.magnetism.beats,
+    counteredBy: DISCIPLINE_META.magnetism.weakTo,
     preferredRangeM: [3, 10],
     accentHex: '#f43f5e',
+    realFactAr: 'حقيقة علمية: الأقطاب المتشابهة تتنافر والمختلفة تتجاذب وفق شدة المجال المغناطيسي.',
+    realFactEn: 'Real Science: Like magnetic poles repel and opposite poles attract.',
+    gameEffectAr: 'مؤثر خيالي: حلقات الدفع الزمكانية تحرّك الدروع الرمزية بأمان.',
+    gameEffectEn: 'Game Effect: Pulse rings represent symbolic field displacement.',
   },
   biology: {
     discipline: 'biology',
@@ -91,10 +111,14 @@ export const DISCIPLINE_PLAYSTYLES: Readonly<Record<ScientificDiscipline, Discip
     roleLabelEn: 'Bio Support',
     signatureAr: 'يرمّم تركيز الفريق ويزيد الصمود تحت المطر والبيئات الطبيعية.',
     signatureEn: 'Sustains squad Focus & resilience under rain and natural terrain.',
-    counters: 'chemistry',
-    counteredBy: 'optics',
+    counters: DISCIPLINE_META.biology.beats,
+    counteredBy: DISCIPLINE_META.biology.weakTo,
     preferredRangeM: [6, 16],
     accentHex: '#10b981',
+    realFactAr: 'حقيقة علمية: التنفس الخلوي والبناء الضوئي يحافظان على توازن الطاقة في الكائنات الحية.',
+    realFactEn: 'Real Science: Photosynthesis and cellular respiration sustain living energy.',
+    gameEffectAr: 'مؤثر خيالي: هالة الاستعادة تعيد مؤشر التركيز داخل الجولة فقط.',
+    gameEffectEn: 'Game Effect: Bio-auras restore abstract Focus meter during matches.',
   },
   math_geo: {
     discipline: 'math_geo',
@@ -103,10 +127,14 @@ export const DISCIPLINE_PLAYSTYLES: Readonly<Record<ScientificDiscipline, Discip
     roleLabelEn: 'Geometric Bastion',
     signatureAr: 'يبني دروعًا سداسية متينة ويستفيد من الزوايا المرتفعة.',
     signatureEn: 'Projects durable hex barriers and thrives on elevation angles.',
-    counters: 'electricity',
-    counteredBy: 'chemistry',
+    counters: DISCIPLINE_META.math_geo.beats,
+    counteredBy: DISCIPLINE_META.math_geo.weakTo,
     preferredRangeM: [4, 12],
     accentHex: '#2dd4bf',
+    realFactAr: 'حقيقة علمية: المثلثات والأشكال السداسية توزّع القوى والإجهاد بكفاءة هندسية عالية.',
+    realFactEn: 'Real Science: Trusses and hexagonal lattices distribute structural stress efficiently.',
+    gameEffectAr: 'مؤثر خيالي: الحاجز الضوئي السداسي يمتص نبضات الطاقة في المنافسة.',
+    gameEffectEn: 'Game Effect: Glowing hex shields visualize geometric barrier strength.',
   },
   mechanics: {
     discipline: 'mechanics',
@@ -115,10 +143,14 @@ export const DISCIPLINE_PLAYSTYLES: Readonly<Record<ScientificDiscipline, Discip
     roleLabelEn: 'Kinetic Flanker',
     signatureAr: 'قفز وتسلق ومراوغة رشيقة تزداد قوتها مع النسيم والانقضاض.',
     signatureEn: 'High-mobility flanking, vaulting, and breeze-boosted momentum hits.',
-    counters: 'chemistry',
-    counteredBy: 'electricity',
+    counters: DISCIPLINE_META.mechanics.beats,
+    counteredBy: DISCIPLINE_META.mechanics.weakTo,
     preferredRangeM: [2, 11],
     accentHex: '#fb923c',
+    realFactAr: 'حقيقة علمية: العزم يساوي القوة × الذراع، وطاقة الوضع تزداد مع الارتفاع.',
+    realFactEn: 'Real Science: Torque equals force × lever arm; potential energy scales with height.',
+    gameEffectAr: 'مؤثر خيالي: اندفاع المراوغة الخيفي يعزّز سرعة الحركة لثوانٍ قصيرة.',
+    gameEffectEn: 'Game Effect: Kinetic dash streaks illustrate safe agile repositioning.',
   },
   language_logic: {
     discipline: 'language_logic',
@@ -127,10 +159,14 @@ export const DISCIPLINE_PLAYSTYLES: Readonly<Record<ScientificDiscipline, Discip
     roleLabelEn: 'Cipher Tactician',
     signatureAr: 'يكسر الضباب ويقرأ تناغم الخصم لشنّ ضربات مضادة دقيقة.',
     signatureEn: 'Pierces fog, exposes enemy resonance, and chains precision counters.',
-    counters: 'optics',
-    counteredBy: 'magnetism',
+    counters: DISCIPLINE_META.language_logic.beats,
+    counteredBy: DISCIPLINE_META.language_logic.weakTo,
     preferredRangeM: [7, 17],
     accentHex: '#60a5fa',
+    realFactAr: 'حقيقة علمية: الخوارزميات والمنطق البولياني يقللان الأخطاء في اتخاذ القرار.',
+    realFactEn: 'Real Science: Structured algorithms and Boolean logic reduce decision ambiguity.',
+    gameEffectAr: 'مؤثر خيالي: بصيرة كشف النمط تبرز لون درع المنافس المرئي تكتيكيًا.',
+    gameEffectEn: 'Game Effect: Pattern ping highlights visible rival resonance tactically.',
   },
 };
 

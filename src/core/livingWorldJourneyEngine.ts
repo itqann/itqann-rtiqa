@@ -611,7 +611,195 @@ const CORE_BUILDING_STATIONS: readonly BuildingStationConfig[] = [
     domain: 'coding',
     academyTab: 'tree',
   },
+  {
+    id: 'cave-geology',
+    x: -24,
+    z: -86,
+    interactRadius: 6.4,
+    labelAr: 'استكشاف الكهف البلوري ورنين الكوارتز (E)',
+    labelEn: 'Crystal Cave Geology & Quartz Acoustics (E)',
+    discipline: 'optics',
+    domain: 'geography',
+    academyTab: 'tree',
+  },
 ];
+
+export interface InstitutionActivityDef {
+  readonly buildingId: string;
+  readonly roleTitleAr: string;
+  readonly roleTitleEn: string;
+  readonly interactivePropsAr: readonly string[];
+  readonly interactivePropsEn: readonly string[];
+  readonly labTaskAr: string;
+  readonly labTaskEn: string;
+  readonly morningAr: string;
+  readonly noonAr: string;
+  readonly eveningAr: string;
+  readonly morningEn: string;
+  readonly noonEn: string;
+  readonly eveningEn: string;
+}
+
+export const INSTITUTION_ACTIVITIES: readonly InstitutionActivityDef[] = [
+  {
+    buildingId: 'academy-main',
+    roleTitleAr: 'مدرسة وأكاديمية رتقاء العلمية',
+    roleTitleEn: 'Rtiqa Science Academy & Classroom',
+    interactivePropsAr: ['سبورة المعادلات', 'مقاعد الطلبة', 'مجسم الكرة الهولوغرافي', 'طاولة التجارب'],
+    interactivePropsEn: ['Formula Chalkboard', 'Student Desks', 'Holographic Globe', 'Lab Bench'],
+    labTaskAr: 'درس تفاعلي في القراءة والحساب والمرايا الضوئية ثم تطبيق على منضدة الطابق الثاني.',
+    labTaskEn: 'Interactive reading, arithmetic & optics lesson followed by a 2nd-floor lab test.',
+    morningAr: 'طابور الصباح وحصة التأسيس والحروف',
+    noonAr: 'مختبر التجارب العملية ومشاريع الفرق',
+    eveningAr: 'نادي المراجعة والاستعداد للمنافسات',
+    morningEn: 'Morning foundations & literacy class',
+    noonEn: 'Hands-on lab experiments & team builds',
+    eveningEn: 'Study club & arena prep',
+  },
+  {
+    buildingId: 'lib-main',
+    roleTitleAr: 'المكتبة الكبرى وبيت الحكمة',
+    roleTitleEn: 'Grand Library & House of Wisdom',
+    interactivePropsAr: ['أرشيف اللغات', 'مخطوطات الحضارة', 'منصة القراءة الصوتية'],
+    interactivePropsEn: ['Languages Archive', 'Heritage Codices', 'Audio Reading Desk'],
+    labTaskAr: 'تحليل المقاطع الصوتية وفك رموز المخطوطات التاريخية.',
+    labTaskEn: 'Syllable decoding and historical manuscript analysis.',
+    morningAr: 'قراءة هادئة واستكشاف الكتب',
+    noonAr: 'ورشة الترجمة وبناء المفردات',
+    eveningAr: 'مجلس القصص وتاريخ العلوم',
+    morningEn: 'Quiet reading & catalog tour',
+    noonEn: 'Translation & vocabulary workshop',
+    eveningEn: 'Science history storytelling circle',
+  },
+  {
+    buildingId: 'obs-base',
+    roleTitleAr: 'مرصد الجامعة الفلكي',
+    roleTitleEn: 'University Observatory',
+    interactivePropsAr: ['التلسكوب القبي', 'محلل الطيف', 'خريطة النجوم'],
+    interactivePropsEn: ['Dome Telescope', 'Spectral Analyzer', 'Star Atlas'],
+    labTaskAr: 'ضبط زاوية المنظار وقراءة طيف الكواكب البعيدة.',
+    labTaskEn: 'Calibrate telescope azimuth and inspect planetary spectra.',
+    morningAr: 'رصد البقع الشمسية وحساب الظل',
+    noonAr: 'صيانة العدسات وحساب الانكسار',
+    eveningAr: 'جلسة رصد الكواكب والأبراج',
+    morningEn: 'Solar shadow & azimuth study',
+    noonEn: 'Lens calibration & refraction lab',
+    eveningEn: 'Stargazing & constellation session',
+  },
+  {
+    buildingId: 'lab-hangar',
+    roleTitleAr: 'مختبر الروبوتات والابتكار الهندسي',
+    roleTitleEn: 'Robotics & Engineering Lab',
+    interactivePropsAr: ['ذراع الروبوت', 'منضدة الدوائر', 'طابعة النماذج'],
+    interactivePropsEn: ['Robotic Arm', 'Circuit Bench', 'Prototype Printer'],
+    labTaskAr: 'برمجة مسار المسبار واختبار تصميم الجسور والدوائر.',
+    labTaskEn: 'Program rover pathing and stress-test bridges & circuits.',
+    morningAr: 'برمجة المسارات والخوارزميات',
+    noonAr: 'تجميع الروبوتات واختبار الدوائر',
+    eveningAr: 'سباق الروبوتات الذكي',
+    morningEn: 'Algorithm & pathing bootcamp',
+    noonEn: 'Robot assembly & circuit testing',
+    eveningEn: 'Smart rover showcase',
+  },
+  {
+    buildingId: 'hospital-clinic',
+    roleTitleAr: 'العيادة الطبية ومختبر الأحياء',
+    roleTitleEn: 'Medical Clinic & Biology Lab',
+    interactivePropsAr: ['شاشة المؤشرات الحيوية', 'مجهر الخلايا', 'خزانة الإسعاف'],
+    interactivePropsEn: ['Vitals Monitor', 'Cell Microscope', 'First-Aid Cabinet'],
+    labTaskAr: 'قراءة النبض والتنفس والتوازن الحيوي وحل حالات الطوارئ الآمنة.',
+    labTaskEn: 'Monitor vitals balance and handle kid-safe emergency triage.',
+    morningAr: 'فحص المؤشرات واللياقة الوقائية',
+    noonAr: 'دراسة الخلايا والميكروسكوب',
+    eveningAr: 'توعية السلامة والإسعاف الأولي',
+    morningEn: 'Preventive wellness checks',
+    noonEn: 'Cellular microscopy lab',
+    eveningEn: 'First-aid & safety briefing',
+  },
+  {
+    buildingId: 'farm-greenhouse',
+    roleTitleAr: 'المزرعة الزجاجية الذكية',
+    roleTitleEn: 'Smart Bio-Farm Greenhouse',
+    interactivePropsAr: ['حساسات الرطوبة', 'نظام الري بالتنقيط', 'شتلات التجارب'],
+    interactivePropsEn: ['Moisture Sensors', 'Drip Irrigation', 'Test Planters'],
+    labTaskAr: 'موازنة الضوء والماء والتهوية لتحقيق أفضل نمو نباتي.',
+    labTaskEn: 'Balance light, water & airflow for healthy photosynthesis.',
+    morningAr: 'الري الذكي وقياس رطوبة التربة',
+    noonAr: 'تحليل البناء الضوئي والحصاد',
+    eveningAr: 'إغلاق القبة وحفظ الطاقة الحرارية',
+    morningEn: 'Smart irrigation & soil checks',
+    noonEn: 'Photosynthesis & harvest metrics',
+    eveningEn: 'Thermal glass dome regulation',
+  },
+  {
+    buildingId: 'harbor-factory',
+    roleTitleAr: 'المصنع البيئي النظيف',
+    roleTitleEn: 'Clean Eco-Factory',
+    interactivePropsAr: ['عمود تنقية المياه', 'توربين الرياح', 'بوابة التصريف'],
+    interactivePropsEn: ['Water Purifier Column', 'Wind Turbine', 'Spillway Gate'],
+    labTaskAr: 'تنظيم معدل التدفق وتصفية مياه النهر باستخدام طاقة نظيفة.',
+    labTaskEn: 'Regulate spillway flow rate and run clean water filtration.',
+    morningAr: 'تشغيل التوربينات الهوائية',
+    noonAr: 'معايرة مرشحات المياه النظيفة',
+    eveningAr: 'مراجعة كفاءة الطاقة وإعادة التدوير',
+    morningEn: 'Wind turbine startup checks',
+    noonEn: 'Water filtration calibration',
+    eveningEn: 'Clean energy efficiency audit',
+  },
+  {
+    buildingId: 'market-souq',
+    roleTitleAr: 'سوق العلم والميزان التجاري',
+    roleTitleEn: 'Science Market & Trade Hall',
+    interactivePropsAr: ['ميزان العزم', 'سجل الأسعار والموارد', 'منصة الحرف العلمية'],
+    interactivePropsEn: ['Torque Scale', 'Resource Ledger', 'Craft Booth'],
+    labTaskAr: 'تطبيق الحساب والنسب والميزان في تجارة موارد المعرفة.',
+    labTaskEn: 'Apply arithmetic, ratios & balance scales to resource trade.',
+    morningAr: 'افتتاح الميزان ومراجعة الحصص',
+    noonAr: 'ذروة التبادل والحسابات السريعة',
+    eveningAr: 'جرد الموارد وتقارير التوازن',
+    morningEn: 'Market opening & unit checks',
+    noonEn: 'Active trade & mental math',
+    eveningEn: 'Inventory balancing & reports',
+  },
+  {
+    buildingId: 'cave-geology',
+    roleTitleAr: 'الكهف البلوري الجيولوجي',
+    roleTitleEn: 'Northern Crystal Geology Cave',
+    interactivePropsAr: ['رنان الكوارتز', 'عينات الأميثيست', 'جهاز قياس الصدى'],
+    interactivePropsEn: ['Quartz Resonator', 'Amethyst Samples', 'Echo Sonar'],
+    labTaskAr: 'فحص تردد البلورات وحساب عمق الصدى وكثافة الصخور.',
+    labTaskEn: 'Measure crystal resonance, echo depth & mineral density.',
+    morningAr: 'مسح الطبقات الجيولوجية',
+    noonAr: 'تجارب انكسار الضوء عبر البلورات',
+    eveningAr: 'رصد الصدى الصوتي الهادئ',
+    morningEn: 'Geological strata mapping',
+    noonEn: 'Crystal optical refraction tests',
+    eveningEn: 'Acoustic echo monitoring',
+  },
+];
+
+export function getInstitutionActivity(buildingId: string): InstitutionActivityDef | undefined {
+  return INSTITUTION_ACTIVITIES.find((a) => a.buildingId === buildingId);
+}
+
+export function getDailyInstitutionSchedule(timeOfDay: number): {
+  period: 'morning' | 'noon' | 'evening';
+  items: { buildingId: string; titleAr: string; titleEn: string; activityAr: string; activityEn: string }[];
+} {
+  const t = ((timeOfDay % 1) + 1) % 1;
+  const period: 'morning' | 'noon' | 'evening' =
+    t >= 0.22 && t < 0.48 ? 'morning' : t >= 0.48 && t < 0.78 ? 'noon' : 'evening';
+  return {
+    period,
+    items: INSTITUTION_ACTIVITIES.map((a) => ({
+      buildingId: a.buildingId,
+      titleAr: a.roleTitleAr,
+      titleEn: a.roleTitleEn,
+      activityAr: period === 'morning' ? a.morningAr : period === 'noon' ? a.noonAr : a.eveningAr,
+      activityEn: period === 'morning' ? a.morningEn : period === 'noon' ? a.noonEn : a.eveningEn,
+    })),
+  };
+}
 
 export function registerBuildingStation(config: BuildingStationConfig): void {
   BUILDING_STATION_REGISTRY.set(config.id, config);

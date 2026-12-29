@@ -1,6 +1,7 @@
 import { getKnowledgeDomain, getKnowledgeNodeById } from '../core/knowledgeTreeEngine';
 import { getWeakestDomainSummary, LossDiagnosisReport } from '../core/dynamicAdventuresAndTutor';
 import { PlayerProfile } from '../core/profileStore';
+import { DISCIPLINE_META } from '../core/scientificCombatEngine';
 
 interface PostLossCoachModalProps {
   report: LossDiagnosisReport;
@@ -51,10 +52,24 @@ export function PostLossCoachModal({
         </div>
 
         <div className="mt-3.5 space-y-3 text-xs">
+          {/* Match Strengths (Victory & Defeat) */}
+          {(arabic ? report.strengthsAr : report.strengthsEn)?.length ? (
+            <div className="rounded-lg border border-emerald-400/35 bg-emerald-950/30 p-3">
+              <div className="mb-1.5 font-extrabold text-emerald-200">
+                {L('نقاط القوة في أدائك', 'Key Strengths')}
+              </div>
+              <ul className="space-y-1 text-emerald-100">
+                {(arabic ? report.strengthsAr : report.strengthsEn)!.map((s, i) => (
+                  <li key={i}>✓ {s}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
           {/* Diagnostic Reasons */}
           <div className="rounded-lg border border-rose-400/35 bg-rose-950/30 p-3">
             <div className="mb-1.5 font-extrabold text-rose-200">
-              {L('لماذا تعثّرت المواجهة؟', 'Why did this clash slip?')}
+              {L('نقاط التحسين والملاحظات التكتيكية', 'Areas to Improve & Mistakes')}
             </div>
             <ul className="space-y-1 text-rose-100">
               {(arabic ? report.reasonsAr : report.reasonsEn).map((r, i) => (
@@ -65,10 +80,20 @@ export function PostLossCoachModal({
 
           {/* Non-spoiling Guided Learning Recommendation */}
           <div className="rounded-lg border border-sky-400/35 bg-sky-950/35 p-3">
-            <div className="font-extrabold text-sky-200">
-              {L(
-                `المفهوم المقترح في شجرة «${recDomain.nameAr}»: ${recNode?.titleAr ?? ''}`,
-                `Recommended in ${recDomain.nameEn}: ${recNode?.titleEn ?? ''}`,
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-extrabold text-sky-200">
+                {L(
+                  `المفهوم المقترح في شجرة «${recDomain.nameAr}»: ${recNode?.titleAr ?? ''}`,
+                  `Recommended in ${recDomain.nameEn}: ${recNode?.titleEn ?? ''}`,
+                )}
+              </div>
+              {report.strategicCounterDiscipline && (
+                <span className="rounded border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-200 whitespace-nowrap">
+                  {L(
+                    `التخصص المضاد: ${DISCIPLINE_META[report.strategicCounterDiscipline].shortIcon} ${DISCIPLINE_META[report.strategicCounterDiscipline].nameAr}`,
+                    `Counter: ${DISCIPLINE_META[report.strategicCounterDiscipline].shortIcon} ${DISCIPLINE_META[report.strategicCounterDiscipline].nameEn}`,
+                  )}
+                </span>
               )}
             </div>
             <p className="mt-1 text-sky-100">{L(report.guidedHintAr, report.guidedHintEn)}</p>
@@ -83,6 +108,12 @@ export function PostLossCoachModal({
           <div className="rounded-lg border border-teal-400/35 bg-teal-950/25 p-2.5 text-[11px] text-teal-100">
             {L(report.rematchTipAr, report.rematchTipEn)}
           </div>
+
+          {(arabic ? report.antiLeechNoteAr : report.antiLeechNoteEn) && (
+            <div className="rounded-lg border border-slate-600/50 bg-slate-900/55 p-2.5 text-[11px] text-slate-200">
+              🛡️ {L(report.antiLeechNoteAr ?? '', report.antiLeechNoteEn ?? '')}
+            </div>
+          )}
         </div>
 
         <div className="mt-4 flex flex-wrap gap-2">

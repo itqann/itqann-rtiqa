@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { soundEngine } from '../core/audio';
 import { KnowledgeDomainId, KnowledgeProgressMap } from '../core/knowledgeTreeEngine';
 import { WeaknessStatsMap } from '../core/dynamicAdventuresAndTutor';
 import { WeatherKind } from '../core/catalog';
 import {
   buildTutorDiagnosticPlan,
   buildTutorLessons,
+  diagnoseLearnerError,
+  getLessonFactVsAbilityNote,
   TutorTier,
 } from '../core/smartTutorCompanion';
 
@@ -14,7 +17,9 @@ interface SmartTutorDrawerProps {
   knowledgeProgress: KnowledgeProgressMap;
   weather: WeatherKind;
   seed: number;
+  isTouch?: boolean;
   onPracticeDomain: (domainId: KnowledgeDomainId) => void;
+  onOpenFoundations?: () => void;
   onClose: () => void;
 }
 
@@ -30,7 +35,9 @@ export const SmartTutorDrawer: React.FC<SmartTutorDrawerProps> = ({
   knowledgeProgress,
   weather,
   seed,
+  isTouch = false,
   onPracticeDomain,
+  onOpenFoundations,
   onClose,
 }) => {
   const L = (ar: string, en: string) => (arabic ? ar : en);
@@ -55,6 +62,8 @@ export const SmartTutorDrawer: React.FC<SmartTutorDrawerProps> = ({
   );
 
   const simResult = activeLesson.microSim.evaluate(sliderValue);
+  const errorDiagnosis = diagnoseLearnerError(activeLesson, sliderValue);
+  const factVsAbility = getLessonFactVsAbilityNote(activeLesson);
 
   useEffect(() => {
     return () => {
@@ -88,6 +97,7 @@ export const SmartTutorDrawer: React.FC<SmartTutorDrawerProps> = ({
     );
     utter.lang = arabic ? 'ar-SA' : 'en-US';
     utter.rate = 0.96;
+    utter.volume = soundEngine.getTutorVoiceVolume();
     utter.onend = () => setSpeaking(false);
     utter.onerror = () => setSpeaking(false);
     setSpeaking(true);
@@ -101,7 +111,7 @@ export const SmartTutorDrawer: React.FC<SmartTutorDrawerProps> = ({
     <div
       data-testid="smart-tutor-drawer"
       dir={arabic ? 'rtl' : 'ltr'}
-      className={`pointer-events-auto fixed bottom-[168px] top-14 z-40 flex w-[min(94vw,410px)] flex-col overflow-hidden rounded-2xl border border-sky-400/40 bg-slate-950/95 text-slate-100 shadow-2xl backdrop-blur-md sm:bottom-[164px] sm:top-16 ${
+      className={`safe-hud-inset pointer-events-auto fixed bottom-[182px] top-14 z-40 flex w-[min(94vw,410px)] flex-col overflow-hidden rounded-2xl border border-sky-400/40 bg-[#07131a]/96 text-slate-100 shadow-2xl sm:bottom-[168px] sm:top-16 ${
         arabic ? 'right-3' : 'left-3'
       }`}
     >
@@ -116,7 +126,9 @@ export const SmartTutorDrawer: React.FC<SmartTutorDrawerProps> = ({
               {L('المعلم الذكي — رافق', 'Rafeq — Smart Tutor')}
             </h2>
             <p className="truncate text-[10px] text-slate-400">
-              {L('مرافق تعليمي محلي بدون خدمات مدفوعة · [B]', 'Zero-cost local guide · Hints without spoilers [B]')}
+              {isTouch
+                ? L('مرافق تعليمي محلي بدون خدمات مدفوعة', 'Zero-cost local guide · Hints without spoilers')
+                : L('مرافق تعليمي محلي بدون خدمات مدفوعة · [B]', 'Zero-cost local guide · Hints without spoilers [B]')}
             </p>
           </div>
         </div>
@@ -250,7 +262,7 @@ export const SmartTutorDrawer: React.FC<SmartTutorDrawerProps> = ({
               </span>
             </div>
 
-            <div className="mt-1 font-mono-num text-[10px] text-slate-400">
+            <div dir="ltr" className="mt-1 text-left font-mono-num text-[10px] text-slate-400">
               {L(activeLesson.microSim.formulaAr, activeLesson.microSim.formulaEn)}
             </div>
 
@@ -279,6 +291,35 @@ export const SmartTutorDrawer: React.FC<SmartTutorDrawerProps> = ({
               {simResult.ok ? '✓ ' : ''}
               {L(simResult.feedbackAr, simResult.feedbackEn)}
             </p>
+            <div
+              data-testid="tutor-error-diagnosis"
+              className={`mt-2 rounded-lg border px-2.5 py-1.5 text-[10px] leading-snug ${
+                errorDiagnosis.category === 'aligned'
+                  ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-100'
+                  : 'border-amber-400/35 bg-amber-500/10 text-amber-100'
+              }`}
+            >
+              <span className="font-extrabold">
+                {L('تشخيص السبب: ', 'Error Diagnosis: ')}
+              </span>
+              {L(errorDiagnosis.causeAr, errorDiagnosis.causeEn)}{' '}
+              <span className="text-slate-300">
+                {L(errorDiagnosis.nextStepAr, errorDiagnosis.nextStepEn)}
+              </span>
+            </div>
+          </div>
+
+          {/* Science Fact vs Game Ability Separation */}
+          <div
+            data-testid="tutor-fact-vs-game"
+            className="grid gap-1.5 rounded-xl border border-slate-700/80 bg-slate-950/70 p-2.5 text-[10px] leading-snug sm:grid-cols-2"
+          >
+            <div className="rounded-lg border border-sky-400/30 bg-sky-500/10 p-2 text-sky-100">
+              {L(factVsAbility.factAr, factVsAbility.factEn)}
+            </div>
+            <div className="rounded-lg border border-purple-400/30 bg-purple-500/10 p-2 text-purple-100">
+              {L(factVsAbility.gameAr, factVsAbility.gameEn)}
+            </div>
           </div>
 
           {/* Non-spoiling Hint Toggle */}
@@ -290,16 +331,30 @@ export const SmartTutorDrawer: React.FC<SmartTutorDrawerProps> = ({
             >
               💡 {showHint ? L('إخفاء التلميح', 'Hide Hint') : L('تلميح بدون كشف الحل', 'Guided Hint')}
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                onPracticeDomain(plan.weakestDomainId);
-                onClose();
-              }}
-              className="cursor-pointer rounded-lg bg-sky-500 px-3 py-1.5 text-[11px] font-extrabold text-slate-950 hover:bg-sky-400"
-            >
-              {L('تدرّب في شجرة المعرفة', 'Practice in Tree')}
-            </button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {onOpenFoundations && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenFoundations();
+                    onClose();
+                  }}
+                  className="cursor-pointer rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-2.5 py-1.5 text-[11px] font-extrabold text-emerald-200 hover:bg-emerald-500/35"
+                >
+                  {L('معمل التأسيس والحروف', 'Foundations Lab')}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  onPracticeDomain(plan.weakestDomainId);
+                  onClose();
+                }}
+                className="cursor-pointer rounded-lg bg-sky-500 px-3 py-1.5 text-[11px] font-extrabold text-slate-950 hover:bg-sky-400"
+              >
+                {L('تدرّب في شجرة المعرفة', 'Practice in Tree')}
+              </button>
+            </div>
           </div>
           {showHint && (
             <div className="rounded-lg border border-amber-400/35 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-100">

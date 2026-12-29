@@ -17,16 +17,18 @@ export interface LearnerTierMeta {
   readonly id: LearnerTier;
   readonly labelAr: string;
   readonly labelEn: string;
+  readonly skillBadgeAr: string;
+  readonly skillBadgeEn: string;
   readonly ageRange: string;
   readonly audioFirst: boolean;
 }
 
 export const LEARNER_TIERS: readonly LearnerTierMeta[] = [
-  { id: 'kids', labelAr: 'أطفال', labelEn: 'Kids', ageRange: '6–9', audioFirst: true },
-  { id: 'beginner', labelAr: 'مبتدئ', labelEn: 'Beginner', ageRange: '10–12', audioFirst: true },
-  { id: 'school', labelAr: 'مدرسي', labelEn: 'School', ageRange: '13–17', audioFirst: false },
-  { id: 'university', labelAr: 'جامعي', labelEn: 'University', ageRange: '18+', audioFirst: false },
-  { id: 'advanced', labelAr: 'متقدم', labelEn: 'Advanced', ageRange: 'Pro', audioFirst: false },
+  { id: 'kids', labelAr: 'من الصفر', labelEn: 'Foundation', skillBadgeAr: 'تأسيسي 1', skillBadgeEn: 'Level 1', ageRange: '0->1', audioFirst: true },
+  { id: 'beginner', labelAr: 'مبتدئ', labelEn: 'Core', skillBadgeAr: 'أساسي 2', skillBadgeEn: 'Level 2', ageRange: '2', audioFirst: true },
+  { id: 'school', labelAr: 'تطبيقي', labelEn: 'Applied', skillBadgeAr: 'متوسط 3', skillBadgeEn: 'Level 3', ageRange: '3', audioFirst: false },
+  { id: 'university', labelAr: 'تحليلي', labelEn: 'Analytical', skillBadgeAr: 'تخصصي 4', skillBadgeEn: 'Level 4', ageRange: '4', audioFirst: false },
+  { id: 'advanced', labelAr: 'متقدم', labelEn: 'Mastery', skillBadgeAr: 'احترافي 5', skillBadgeEn: 'Level 5', ageRange: '5', audioFirst: false },
 ] as const;
 
 export type LearningStageId =

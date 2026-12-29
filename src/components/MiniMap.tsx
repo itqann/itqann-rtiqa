@@ -15,10 +15,11 @@ import {
 interface MiniMapProps {
   snapshot: MatchSnapshot;
   arabic: boolean;
+  isTouch?: boolean;
   onOpenFullMap?: () => void;
 }
 
-export function MiniMap({ snapshot, arabic, onOpenFullMap }: MiniMapProps) {
+export function MiniMap({ snapshot, arabic, isTouch = false, onOpenFullMap }: MiniMapProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -202,18 +203,24 @@ export function MiniMap({ snapshot, arabic, onOpenFullMap }: MiniMapProps) {
       type="button"
       onClick={onOpenFullMap}
       className="cursor-pointer rounded-lg border border-teal-300/25 bg-[#0b161c]/90 p-1.5 text-left shadow-lg transition hover:border-teal-300/60"
-      title={arabic ? 'افتح الخريطة الكاملة (M)' : 'Open Tactical Map (M)'}
+      title={
+        isTouch
+          ? arabic ? 'افتح الخريطة الكاملة' : 'Open Tactical Map'
+          : arabic ? 'افتح الخريطة الكاملة (M)' : 'Open Tactical Map (M)'
+      }
     >
       <canvas
         ref={canvasRef}
         width={148}
         height={148}
-        className="block h-[96px] w-[96px] rounded sm:h-[132px] sm:w-[132px] md:h-[148px] md:w-[148px]"
+        className="block h-[92px] w-[92px] rounded sm:h-[126px] sm:w-[126px] md:h-[144px] md:w-[144px]"
       />
       <div className="mt-1 flex items-center justify-between px-0.5 text-[9px] text-slate-300 font-mono-num sm:text-[10px]">
         <span>{arabic ? `كشف ${stats.scanRange}م` : `Scan ${stats.scanRange}m`}</span>
         <span className="text-teal-300">
-          {arabic ? 'خريطة (M)' : 'Map (M)'}
+          {isTouch
+            ? arabic ? 'خريطة' : 'Map'
+            : arabic ? 'خريطة (M)' : 'Map (M)'}
         </span>
       </div>
     </button>

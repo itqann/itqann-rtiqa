@@ -492,9 +492,15 @@ export function pickRandomLoot(rarityBias: number): CatalogItem {
   return pool[Math.floor(Math.random() * pool.length)];
 }
 
-export type HeadwearId = 'none' | 'cap' | 'beret' | 'helmet' | 'visor';
+export type HeadwearId = 'none' | 'cap' | 'beret' | 'helmet' | 'visor' | 'keffiyeh' | 'hijab' | 'straw-hat';
 export type EyewearId = 'none' | 'glasses' | 'goggles' | 'tech-visor';
-export type OutfitStyleId = 'explorer-jacket' | 'lab-coat' | 'heritage-robe' | 'sport-hoodie' | 'astro-suit';
+export type OutfitStyleId =
+  | 'explorer-jacket'
+  | 'lab-coat'
+  | 'heritage-robe'
+  | 'sport-hoodie'
+  | 'astro-suit'
+  | 'field-vest';
 export type ShoeStyleId = 'sneakers' | 'hiking-boots' | 'aero-runners' | 'desert-boots';
 export type ParachuteSkinId = 'rtiqa-teal' | 'sunrise-gold' | 'crimson-wing' | 'emerald-star';
 export type BuddySkinId = 'orb-classic' | 'aero-owl' | 'solar-hex' | 'crystal-core';
@@ -547,6 +553,7 @@ export const OUTFIT_OPTIONS: readonly CosmeticOption<OutfitStyleId>[] = [
   { id: 'heritage-robe', nameAr: 'الزي التراثي الأصيل', nameEn: 'Heritage Scholar Robe', colorHex: '#b45309', costCoins: 0 },
   { id: 'sport-hoodie', nameAr: 'رداء الحركة الرياضي', nameEn: 'Aero Sport Hoodie', colorHex: '#0ea5e9', costCoins: 0 },
   { id: 'astro-suit', nameAr: 'بدلة الأفق الفضائية', nameEn: 'Astro Horizon Suit', colorHex: '#6366f1', costCoins: 0 },
+  { id: 'field-vest', nameAr: 'سترة الرحلات الميدانية', nameEn: 'Field Expedition Vest', colorHex: '#059669', costCoins: 0 },
 ];
 
 export const SHOE_OPTIONS: readonly CosmeticOption<ShoeStyleId>[] = [
@@ -692,6 +699,22 @@ export const TROPHY_CATALOG: readonly TrophyDef[] = [
     descAr: 'يُمنح لإنقاذ زميل في الميدان أو إتمام مهمة عالمية.',
     descEn: 'Awarded for rescuing a teammate or completing a quest.',
     colorHex: '#a78bfa',
+  },
+  {
+    id: 'trophy-foundations-reader',
+    nameAr: 'وسام التأسيس والقراءة',
+    nameEn: 'Foundations Literacy Crest',
+    descAr: 'يُمنح عند إتقان مرحلة تعليمية في اللغات والمنطق.',
+    descEn: 'Awarded for completing foundational language & literacy drills.',
+    colorHex: '#38bdf8',
+  },
+  {
+    id: 'trophy-crystal-geologist',
+    nameAr: 'كأس مستكشف الكهف البلوري',
+    nameEn: 'Crystal Cave Geologist Cup',
+    descAr: 'يُمنح عند إتمام مهمات الجيولوجيا والاستكشاف الجبلي.',
+    descEn: 'Awarded for mastering cave geology & frontier quests.',
+    colorHex: '#2dd4bf',
   },
 ];
 

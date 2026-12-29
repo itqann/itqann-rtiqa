@@ -26,6 +26,7 @@ interface FullMapModalProps {
   arabic: boolean;
   onPlacePin: (x: number, z: number) => void;
   onFastTravel?: (x: number, z: number, label: string) => void;
+  isTouch?: boolean;
   onClose: () => void;
 }
 
@@ -36,6 +37,7 @@ export function FullMapModal({
   arabic,
   onPlacePin,
   onFastTravel,
+  isTouch = false,
   onClose,
 }: FullMapModalProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -344,7 +346,13 @@ export function FullMapModal({
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-base font-bold text-slate-50">
-                {arabic ? 'الخريطة التكتيكية (M)' : 'Tactical Map (M)'}
+                {isTouch
+                  ? arabic
+                    ? 'الخريطة التكتيكية'
+                    : 'Tactical Map'
+                  : arabic
+                    ? 'الخريطة التكتيكية (M)'
+                    : 'Tactical Map (M)'}
               </h2>
               <span
                 className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
@@ -366,15 +374,15 @@ export function FullMapModal({
               {snapshot.phase === 'airship'
                 ? arabic
                   ? 'انقر في أي مكان لتحديد نقطة الهبوط قبل القفز'
-                  : 'Click anywhere to mark your Drop Pin'
+                  : 'Tap anywhere to mark your Drop Pin'
                 : arabic
                   ? 'انقر لوضع إشارة ضوئية لفريقك داخل العالم'
-                  : 'Click to place a 3D Team Ping in the world'}
+                  : 'Tap to place a 3D Team Ping in the world'}
             </p>
-            <div className="mt-0.5 font-mono-num text-[10px] text-teal-300">
+            <div className="mt-0.5 text-[10px] font-bold text-teal-300">
               {(() => {
                 const realm = findActiveRealmAt(snapshot.player.x, snapshot.player.z);
-                return `${arabic ? realm.nameAr : realm.nameEn} · Chunk ${snapshot.chunkTelemetry.activeChunkKey} (${snapshot.chunkTelemetry.loadedChunkCount} loaded)`;
+                return arabic ? realm.nameAr : realm.nameEn;
               })()}
             </div>
           </div>

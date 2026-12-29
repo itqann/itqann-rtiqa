@@ -1,13 +1,17 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  ARABIC_HARAKAT,
   ARABIC_LETTERS,
+  ArabicHarakaDef,
   CODING_PUZZLES,
   COLORS_CURRICULUM,
   ENGLISH_LETTERS,
   evaluateWritingStrokeQuality,
+  formatLetterWithHaraka,
   generateArithmeticChallenge,
   generateEquationChallenge,
   generateFractionChallenge,
+  generateLetterRecognitionQuiz,
   GEOMETRY_SHAPES,
   LetterEntry,
   simulateRoverCommands,
@@ -29,7 +33,11 @@ export function FoundationsLabView({ arabic, learnerTier, onCompleteStage }: Fou
   const [track, setTrack] = useState<TrackTab>('letters');
   const [langMode, setLangMode] = useState<'ar' | 'en'>(arabic ? 'ar' : 'en');
   const [letterIdx, setLetterIdx] = useState(0);
+  const [harakaId, setHarakaId] = useState<ArabicHarakaDef['id']>('fatha');
   const [builtSyllables, setBuiltSyllables] = useState<string[]>([]);
+  const [syllableError, setSyllableError] = useState<string | null>(null);
+  const [quizSeed, setQuizSeed] = useState(1);
+  const [quizFeedback, setQuizFeedback] = useState<{ passed: boolean; msg: string } | null>(null);
   const [strokeFeedback, setStrokeFeedback] = useState<{ passed: boolean; msg: string } | null>(null);
 
   // Writing Canvas state
@@ -63,6 +71,7 @@ export function FoundationsLabView({ arabic, learnerTier, onCompleteStage }: Fou
 
   const letters = langMode === 'ar' ? ARABIC_LETTERS : ENGLISH_LETTERS;
   const activeLetter: LetterEntry = letters[letterIdx % letters.length];
+  const letterQuiz = useMemo(() => generateLetterRecognitionQuiz(langMode, quizSeed), [langMode, quizSeed]);
   const arith = useMemo(() => generateArithmeticChallenge(learnerTier, arithSeed), [learnerTier, arithSeed]);
   const fraction = useMemo(() => generateFractionChallenge(learnerTier, fracSeed), [learnerTier, fracSeed]);
   const equation = useMemo(() => generateEquationChallenge(learnerTier, eqSeed), [learnerTier, eqSeed]);
@@ -141,12 +150,35 @@ export function FoundationsLabView({ arabic, learnerTier, onCompleteStage }: Fou
     if (syl === expectedNext) {
       const next = [...builtSyllables, syl];
       setBuiltSyllables(next);
+      setSyllableError(null);
       if (next.length === activeLetter.syllables.length) {
         onCompleteStage('language_logic', 'experiment', 1);
         speakText(langMode === 'ar' ? activeLetter.sampleWordAr : activeLetter.sampleWordEn, langMode === 'ar' ? 'ar-SA' : 'en-US');
       }
     } else {
+      setSyllableError(
+        L(
+          `ابدأ بالمقطع رقم ${builtSyllables.length + 1}: «${expectedNext}»`,
+          `Start with step ${builtSyllables.length + 1}: "${expectedNext}"`,
+        ),
+      );
       setBuiltSyllables([]);
+    }
+  };
+
+  const handleCheckQuizLetter = (chosenGlyph: string) => {
+    if (chosenGlyph === letterQuiz.targetGlyph) {
+      setQuizFeedback({
+        passed: true,
+        msg: L(`أحسنت! الحرف «${chosenGlyph}» مطابق تمامًا.`, `Exact match! "${chosenGlyph}" is right.`),
+      });
+      onCompleteStage('language_logic', 'discover', 1);
+      speakText(letterQuiz.speechText, langMode === 'ar' ? 'ar-SA' : 'en-US');
+    } else {
+      setQuizFeedback({
+        passed: false,
+        msg: L('اقتربت! استمع للنطق أو راقب الكلمة المثالية ثم اختر مجددًا.', 'Close! Listen again or check the keyword clue.'),
+      });
     }
   };
 
@@ -337,12 +369,41 @@ export function FoundationsLabView({ arabic, learnerTier, onCompleteStage }: Fou
             </div>
 
             <div className="rounded-lg bg-slate-950/60 p-2.5 text-xs text-slate-200">
-              <div className="font-bold text-amber-300">
-                {activeLetter.nameAr} · {activeLetter.soundAr}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold text-amber-300">
+                  {activeLetter.nameAr} · {activeLetter.soundAr}
+                </div>
+                {langMode === 'ar' && (
+                  <span className="rounded border border-teal-400/50 bg-teal-500/15 px-2.5 py-0.5 text-sm font-extrabold text-teal-200">
+                    {formatLetterWithHaraka(activeLetter.glyph, harakaId)}
+                  </span>
+                )}
               </div>
               <div className="mt-1 text-[11px] text-slate-300">
                 {L(activeLetter.strokeHintAr, activeLetter.strokeHintEn)}
               </div>
+              {langMode === 'ar' && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {ARABIC_HARAKAT.map((h) => (
+                    <button
+                      key={h.id}
+                      type="button"
+                      onClick={() => {
+                        setHarakaId(h.id);
+                        speakText(formatLetterWithHaraka(activeLetter.glyph, h.id), 'ar-SA');
+                      }}
+                      className={`cursor-pointer rounded border px-2 py-0.5 text-[11px] font-bold transition ${
+                        harakaId === h.id
+                          ? 'border-amber-300 bg-amber-400 text-slate-950'
+                          : 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                      }`}
+                      title={L(h.descAr, h.descEn)}
+                    >
+                      {formatLetterWithHaraka(activeLetter.glyph, h.id)} · {L(h.nameAr, h.nameEn)}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Syllable Reading Assembly */}
@@ -365,9 +426,62 @@ export function FoundationsLabView({ arabic, learnerTier, onCompleteStage }: Fou
                   </button>
                 ))}
                 <span className="ms-2 font-mono-num text-sm font-extrabold text-emerald-300">
-                  {builtSyllables.join(langMode === 'ar' ? '' : '') || '—'}
+                  {builtSyllables.join('') || '—'}
                 </span>
               </div>
+              {syllableError && (
+                <div className="text-[11px] font-semibold text-amber-300">{syllableError}</div>
+              )}
+            </div>
+
+            {/* Quick Recognition Match Quiz */}
+            <div className="space-y-2 rounded-lg border border-sky-400/30 bg-slate-950/75 p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-extrabold text-sky-200">
+                  {L('اختبار التعرّف السريع على الحرف', 'Quick Letter Match Check')}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => speakText(letterQuiz.speechText, langMode === 'ar' ? 'ar-SA' : 'en-US')}
+                    className="cursor-pointer rounded bg-sky-500/20 px-2 py-0.5 text-[10px] font-bold text-sky-200 hover:bg-sky-500/35"
+                  >
+                    🔊 {L('انطق', 'Speak')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuizSeed((s) => s + 1);
+                      setQuizFeedback(null);
+                    }}
+                    className="cursor-pointer rounded bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-slate-200 hover:bg-slate-700"
+                  >
+                    {L('سؤال آخر', 'Next')}
+                  </button>
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-200">{L(letterQuiz.promptAr, letterQuiz.promptEn)}</p>
+              <div className="flex flex-wrap gap-1.5">
+                {letterQuiz.choices.map((ch) => (
+                  <button
+                    key={ch.glyph}
+                    type="button"
+                    onClick={() => handleCheckQuizLetter(ch.glyph)}
+                    className="min-w-[44px] cursor-pointer rounded-lg border border-sky-400/45 bg-slate-900 px-3 py-1.5 text-sm font-extrabold text-white hover:bg-sky-600/30"
+                  >
+                    {ch.glyph}
+                  </button>
+                ))}
+              </div>
+              {quizFeedback && (
+                <div
+                  className={`text-[11px] font-bold ${
+                    quizFeedback.passed ? 'text-emerald-300' : 'text-amber-300'
+                  }`}
+                >
+                  {quizFeedback.msg}
+                </div>
+              )}
             </div>
           </div>
 

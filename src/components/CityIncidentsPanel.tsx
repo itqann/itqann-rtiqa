@@ -95,7 +95,14 @@ export function CityIncidentsPanel({
         </span>
       </div>
       {incidents.length === 0 ? (
-        <div className="py-2 text-xs text-slate-400">{L('جاري مزامنة حالة المدينة...', 'Syncing city status...')}</div>
+        <div className="py-2 text-xs text-slate-400">
+          {onlineClient.isConnected()
+            ? L('لا توجد أحداث نشطة حاليًا.', 'No active city incidents right now.')
+            : L(
+                'أحداث المدينة التعاونية متاحة عند الاتصال بالخادم الحي — وضع اللعب المحلي متاح بالكامل.',
+                'Co-op city incidents require a live server connection; local play stays active.',
+              )}
+        </div>
       ) : (
         <div className="space-y-2.5">
           {incidents.map((inc) => {

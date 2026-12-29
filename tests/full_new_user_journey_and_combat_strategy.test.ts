@@ -82,7 +82,7 @@ test('combatStrategyEngine differentiates all 8 disciplines, enforces fair aim-a
     crouching: true,
     nearCoverOverride: true,
     activeInventionId: 'inv-solar-prism',
-    targetDiscipline: 'biology',
+    targetDiscipline: 'electricity',
     targetHeading: 0.1,
     playerHeading: 0.2,
   });

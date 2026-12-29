@@ -780,7 +780,10 @@ export function ProgressionHubModal({
                   <div className="py-2 text-xs text-slate-400">
                     {wsConnected
                       ? L('لا توجد أحداث متاحة حاليًا.', 'No events loaded yet.')
-                      : L('يتصل بالخادم لتحميل الأحداث العالمية...', 'Connecting to load global events...')}
+                      : L(
+                          'الأحداث الجماعية متاحة عند الاتصال بالخادم المباشر — يمكنك الاستمرار في اللعب والتدريب محليًا.',
+                          'Global co-op events require a live server — local adventures & robot training remain ready offline.',
+                        )}
                   </div>
                 ) : (
                   <div className="space-y-2.5">

@@ -68,28 +68,52 @@ export function createSkyDomeMaterial(): THREE.ShaderMaterial {
         vec3 dir = normalize(vWorldDir);
         float h = clamp(dir.y, -1.0, 1.0);
 
-        // Smooth Rayleigh sky gradient
-        float upT = pow(max(h, 0.0), 0.52);
+        // Smooth Rayleigh sky gradient with warm horizon atmospheric scatter
+        float upT = pow(max(h, 0.0), 0.48);
         vec3 sky = mix(uHorizonColor, uTopColor, upT);
+        float horizonBand = exp(-abs(h) * 8.5);
+        sky = mix(sky, mix(uHorizonColor, uSunColor, 0.35), horizonBand * 0.34 * (1.0 - uNightFactor * 0.6));
         if (h < 0.0) {
           sky = mix(uHorizonColor, uGroundColor, clamp(-h * 3.0, 0.0, 1.0));
         }
 
-        // Mie solar scattering & sun disk
-        float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-        float halo = pow(sunDot, 10.0) * 0.42 * (1.0 - uNightFactor * 0.8);
-        float disk = smoothstep(0.9965, 0.999, sunDot) * 1.45 * (1.0 - uNightFactor);
-        sky += uSunColor * (halo + disk);
+        // Subtle crisp starfield at night (zero extra geometry draw calls)
+        if (uNightFactor > 0.08 && h > 0.04) {
+          vec2 starUv = floor(dir.xz / (h + 0.25) * 140.0);
+          float s = hash(starUv);
+          if (s > 0.992) {
+            float twinkle = 0.65 + 0.35 * sin(uTime * 2.4 + s * 220.0);
+            sky += vec3(0.85, 0.92, 1.0) * twinkle * uNightFactor * smoothstep(0.04, 0.25, h) * 0.9;
+          }
+        }
 
-        // Procedural soft cloud layer above horizon
-        if (h > 0.03 && uCloudAmount > 0.02) {
-          vec2 uv = dir.xz / (h + 0.16) * 1.55 + vec2(uTime * 0.014, uTime * 0.008);
-          float c = fbm(uv);
-          float cloudMask = smoothstep(1.0 - uCloudAmount, 1.0 - uCloudAmount + 0.28, c);
-          float horizonFade = smoothstep(0.03, 0.22, h);
-          vec3 cloudBase = mix(vec3(0.96, 0.98, 1.0), uSunColor, pow(sunDot, 3.0) * 0.35);
-          cloudBase = mix(cloudBase, vec3(0.18, 0.24, 0.34), uNightFactor * 0.85);
-          sky = mix(sky, cloudBase, cloudMask * horizonFade * 0.62);
+        // Mie solar scattering & crisp glowing sun disk
+        float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
+        float halo = pow(sunDot, 9.0) * 0.46 * (1.0 - uNightFactor * 0.85);
+        float innerHalo = pow(sunDot, 48.0) * 0.55 * (1.0 - uNightFactor);
+        float disk = smoothstep(0.9968, 0.9991, sunDot) * 1.55 * (1.0 - uNightFactor);
+        sky += uSunColor * (halo + innerHalo + disk);
+
+        // Dual-layer procedural clouds (soft low cumulus + delicate high cirrus streaks)
+        if (h > 0.025 && uCloudAmount > 0.02) {
+          vec2 uv1 = dir.xz / (h + 0.16) * 1.55 + vec2(uTime * 0.014, uTime * 0.008);
+          float c1 = fbm(uv1);
+          float cloudMask1 = smoothstep(1.0 - uCloudAmount, 1.0 - uCloudAmount + 0.26, c1);
+          float horizonFade = smoothstep(0.025, 0.22, h);
+
+          // Silver-lining sun warmth on cloud tops
+          float sunEdge = pow(sunDot, 3.0) * 0.42;
+          vec3 cloudLit = mix(vec3(0.97, 0.985, 1.0), uSunColor, sunEdge);
+          vec3 cloudShade = mix(vec3(0.76, 0.84, 0.92), uHorizonColor, 0.28);
+          vec3 cloudBase = mix(cloudShade, cloudLit, smoothstep(0.35, 0.82, c1));
+          cloudBase = mix(cloudBase, vec3(0.14, 0.2, 0.3), uNightFactor * 0.88);
+          sky = mix(sky, cloudBase, cloudMask1 * horizonFade * 0.68);
+
+          // Delicate drifting high cirrus layer
+          vec2 uv2 = dir.xz / (h + 0.32) * 3.1 + vec2(-uTime * 0.009, uTime * 0.005);
+          float c2 = fbm(uv2);
+          float cirrus = smoothstep(0.62, 0.88, c2) * horizonFade * (1.0 - uNightFactor * 0.65);
+          sky = mix(sky, mix(vec3(0.98, 0.99, 1.0), uSunColor, 0.22), cirrus * 0.22);
         }
 
         gl_FragColor = vec4(sky, 1.0);
@@ -165,23 +189,29 @@ export function createWaterShaderMaterial(): THREE.ShaderMaterial {
         vec3 viewDir = normalize(cameraPosition - vWorldPos);
         float fresnel = pow(1.0 - max(dot(viewDir, n), 0.0), 3.2);
 
-        // Edge proximity for shallow turquoise & shoreline foam
+        // Edge proximity for shallow turquoise gradient & animated subsurface caustics
         float edgeDist = min(vUv.y, 1.0 - vUv.y);
-        float shallowMask = 1.0 - smoothstep(0.0, 0.26, edgeDist);
-        vec3 waterCol = mix(uDeepColor, uShallowColor, shallowMask * 0.78 + 0.15);
+        float shallowMask = 1.0 - smoothstep(0.0, 0.28, edgeDist);
+        vec3 waterCol = mix(uDeepColor, uShallowColor, shallowMask * 0.82 + 0.16);
+        float caustic = sin(p.x * 4.2 + uTime * 1.1) * cos(p.y * 4.6 - uTime * 0.95);
+        float causticBand = smoothstep(0.55, 0.95, caustic) * (shallowMask * 0.85 + 0.15);
+        waterCol += vec3(0.18, 0.44, 0.52) * causticBand * 0.28;
 
         // Sky Fresnel reflection
-        waterCol = mix(waterCol, uSkyColor, clamp(fresnel * 0.72, 0.08, 0.78));
+        waterCol = mix(waterCol, uSkyColor, clamp(fresnel * 0.78, 0.1, 0.82));
 
-        // Crisp sun specular sparkle
+        // Dual-lobe crisp sun specular sparkle (broad sheen + sharp glints)
         vec3 halfVec = normalize(normalize(uSunDir) + viewDir);
-        float spec = pow(max(dot(n, halfVec), 0.0), 110.0);
-        waterCol += uSunColor * spec * 1.2;
+        float ndh = max(dot(n, halfVec), 0.0);
+        float specSharp = pow(ndh, 130.0) * 1.35;
+        float specSoft = pow(ndh, 24.0) * 0.24;
+        waterCol += uSunColor * (specSharp + specSoft);
 
-        // Animated foam near banks
-        float foamNoise = wave(p * 2.3 + vec2(uTime * 0.2, 0.0));
-        float foam = smoothstep(0.11, 0.02, edgeDist + foamNoise * 0.025);
-        waterCol = mix(waterCol, vec3(0.92, 0.98, 1.0), foam * 0.65);
+        // Multi-band animated shoreline foam
+        float foamNoise = wave(p * 2.4 + vec2(uTime * 0.22, 0.0));
+        float foamOuter = smoothstep(0.125, 0.018, edgeDist + foamNoise * 0.028);
+        float foamCrest = smoothstep(0.76, 0.92, foamNoise) * (1.0 - shallowMask) * 0.18;
+        waterCol = mix(waterCol, vec3(0.93, 0.985, 1.0), clamp(foamOuter * 0.72 + foamCrest, 0.0, 0.82));
 
         gl_FragColor = vec4(waterCol, uOpacity);
       }

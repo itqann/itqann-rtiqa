@@ -64,6 +64,7 @@ export interface HydratedGltfRig {
 const loader = new GLTFLoader();
 const templateCache = new Map<GltfAssetKey, THREE.Group>();
 const inflightLoads = new Map<GltfAssetKey, Promise<THREE.Group | null>>();
+const templateInstanceRefs = new Map<GltfAssetKey, number>();
 export const worldAssetBudget = new AssetStreamBudget(32 * 1024 * 1024);
 
 const _tmpEuler = new THREE.Euler(0, 0, 0, 'XYZ');
@@ -141,6 +142,9 @@ export async function instantiateGltfHumanoid(
   const template = await loadGltfTemplate(key);
   if (!template) return null;
 
+  // Keep template pinned while cloned skeletal rigs share its BufferGeometry references.
+  templateInstanceRefs.set(key, (templateInstanceRefs.get(key) ?? 0) + 1);
+  worldAssetBudget.register(key, estimateSceneBytes(key), 3);
   const cloned = SkeletonUtils.clone(template) as THREE.Group;
 
   // Normalize height to `targetHeight` and ground feet cleanly on Y=0
@@ -366,8 +370,8 @@ export function animateGltfHumanoid(
   rotateEulerCharSpace(bones.lowerLegR, bones, pose.rightKneePitch, 0, 0, blend);
 
   // Arms: Quaternius rest is T-pose (+X left arm, -X right arm).
-  // Lower ~77 deg (-1.34 rad L, +1.34 rad R) then swing along X.
-  const armRestDown = 1.34;
+  // Lower ~84 deg (-1.47 rad L, +1.47 rad R) so arms hang naturally alongside torso.
+  const armRestDown = 1.47;
   rotateArmCharSpace(bones.upperArmL, bones, -armRestDown + pose.leftArmRoll, pose.leftArmPitch, blend);
   rotateArmCharSpace(bones.upperArmR, bones, armRestDown + pose.rightArmRoll, pose.rightArmPitch, blend);
   rotateEulerCharSpace(bones.lowerArmL, bones, pose.leftElbowPitch, 0, 0, blend);
@@ -386,6 +390,9 @@ export async function instantiateStaticGltfProp(
   const template = await loadGltfTemplate(key);
   if (!template) return null;
 
+  // Keep template pinned while cloned scene meshes share its BufferGeometry references.
+  templateInstanceRefs.set(key, (templateInstanceRefs.get(key) ?? 0) + 1);
+  worldAssetBudget.register(key, estimateSceneBytes(key), 2);
   const cloned = template.clone(true);
   cloned.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(cloned);
@@ -426,28 +433,111 @@ export async function instantiateStaticGltfProp(
   return wrapper;
 }
 
+function disposeTemplateSubtree(grp: THREE.Group): void {
+  const geos = new Set<THREE.BufferGeometry>();
+  const mats = new Set<THREE.Material>();
+  const texs = new Set<THREE.Texture>();
+  const skeletons = new Set<THREE.Skeleton>();
+  grp.traverse((obj) => {
+    if ((obj as THREE.SkinnedMesh).isSkinnedMesh) {
+      const sk = (obj as THREE.SkinnedMesh).skeleton;
+      if (sk) skeletons.add(sk);
+    }
+    if ((obj as THREE.Mesh).isMesh) {
+      const m = obj as THREE.Mesh;
+      if (m.geometry) geos.add(m.geometry);
+      const list = Array.isArray(m.material) ? m.material : [m.material];
+      for (const mat of list) {
+        if (!mat || mats.has(mat)) continue;
+        mats.add(mat);
+        const rec = mat as unknown as Record<string, unknown>;
+        for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap']) {
+          const t = rec[k];
+          if (t && t instanceof THREE.Texture) texs.add(t);
+        }
+      }
+    }
+  });
+  for (const sk of skeletons) sk.dispose();
+  for (const g of geos) g.dispose();
+  for (const t of texs) t.dispose();
+  for (const m of mats) m.dispose();
+}
+
 export function evictGltfCacheOverBudget(): string[] {
   const evicted = worldAssetBudget.evictOverBudget();
+  const actuallyEvicted: string[] = [];
   for (const id of evicted) {
     const key = id as GltfAssetKey;
+    if ((templateInstanceRefs.get(key) ?? 0) > 0) continue;
     const grp = templateCache.get(key);
     if (grp) {
-      grp.traverse((obj) => {
-        if ((obj as THREE.Mesh).isMesh) {
-          const m = obj as THREE.Mesh;
-          m.geometry?.dispose();
-          const mats = Array.isArray(m.material) ? m.material : [m.material];
-          for (const mat of mats) mat?.dispose();
-        }
-      });
+      disposeTemplateSubtree(grp);
       templateCache.delete(key);
+      actuallyEvicted.push(id);
     }
   }
-  return evicted;
+  return actuallyEvicted;
+}
+
+export function disposeClonedSubtreeSafe(
+  root: THREE.Object3D,
+  sharedTextures?: Set<THREE.Texture>,
+): void {
+  const geosToDispose = new Set<THREE.BufferGeometry>();
+  const matsToDispose = new Set<THREE.Material>();
+  const spriteMapsToDispose = new Set<THREE.Texture>();
+  const skeletonsToDispose = new Set<THREE.Skeleton>();
+
+  const isInsideGltfClone = (obj: THREE.Object3D): boolean => {
+    let cur: THREE.Object3D | null = obj;
+    while (cur && cur !== root.parent) {
+      if (cur.name.startsWith('gltf-humanoid-') || cur.name.startsWith('gltf-prop-')) {
+        return true;
+      }
+      cur = cur.parent;
+    }
+    return false;
+  };
+
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Sprite || (obj as THREE.Sprite).isSprite) {
+      const m = (obj as THREE.Sprite).material;
+      if (m) {
+        if (m.map && !sharedTextures?.has(m.map)) spriteMapsToDispose.add(m.map);
+        matsToDispose.add(m);
+      }
+      return;
+    }
+    if ((obj as THREE.SkinnedMesh).isSkinnedMesh) {
+      const sk = (obj as THREE.SkinnedMesh).skeleton;
+      if (sk) skeletonsToDispose.add(sk);
+    }
+    if ((obj as THREE.Mesh).isMesh) {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.geometry && !isInsideGltfClone(mesh)) {
+        geosToDispose.add(mesh.geometry);
+      }
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of mats) {
+        if (m) matsToDispose.add(m);
+      }
+    }
+  });
+
+  // Dispose cloned Skeleton boneTextures (16x16 RGBA32F GPU DataTextures created lazily on render).
+  for (const sk of skeletonsToDispose) sk.dispose();
+  for (const g of geosToDispose) g.dispose();
+  for (const t of spriteMapsToDispose) t.dispose();
+  for (const m of matsToDispose) m.dispose();
 }
 
 export function disposeGltfCaches(): void {
+  for (const grp of templateCache.values()) {
+    disposeTemplateSubtree(grp);
+  }
   templateCache.clear();
   inflightLoads.clear();
+  templateInstanceRefs.clear();
   worldAssetBudget.clear();
 }

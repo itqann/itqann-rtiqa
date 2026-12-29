@@ -35,7 +35,8 @@ export interface BuildingCollider {
     | 'hospital'
     | 'farm'
     | 'factory'
-    | 'vault';
+    | 'vault'
+    | 'cave';
   color: number;
   accent: number;
   enterable?: boolean;
@@ -55,7 +56,7 @@ export interface WorldNpcDef {
   id: string;
   nameAr: string;
   nameEn: string;
-  role: 'mentor' | 'scholar' | 'archaeologist' | 'attendant';
+  role: 'mentor' | 'scholar' | 'archaeologist' | 'attendant' | 'student' | 'citizen';
   homeX: number;
   homeZ: number;
   patrolRadius: number;
@@ -364,6 +365,70 @@ export const WORLD_NPCS: readonly WorldNpcDef[] = [
     greetingEn: 'You discovered the hidden north-east Quantum Vault! Its terminal links to the Grand Light Odyssey.',
     colorHex: '#a855f7',
   },
+  {
+    id: 'npc-geologist-cave',
+    nameAr: 'د. سامي — مرشد الكهف البلوري',
+    nameEn: 'Dr. Sami · Crystal Cave Geologist',
+    role: 'archaeologist',
+    homeX: -24,
+    homeZ: -77.5,
+    patrolRadius: 2.5,
+    challengeKind: 'optics',
+    questId: 'quest-crystal-cave',
+    questTitleAr: 'رنين البلورات وانكسار الضوء بالكهف',
+    questTitleEn: 'Crystal Cave Quartz Acoustics & Optics',
+    greetingAr: 'أهلًا بك في الكهف البلوري شمالًا! ادخل الغرفة الجبلية وافحص رنين الكوارتز الصافي.',
+    greetingEn: 'Welcome to the Crystal Cave! Step inside the mountain chamber to inspect pure quartz resonance.',
+    colorHex: '#2dd4bf',
+  },
+  {
+    id: 'npc-student-yara',
+    nameAr: 'الطالبة يارا — مسار الأكاديمية',
+    nameEn: 'Student Yara · Academy Commuter',
+    role: 'student',
+    homeX: -31,
+    homeZ: 51,
+    patrolRadius: 3.0,
+    challengeKind: 'linguistics',
+    questId: 'quest-student-literacy-club',
+    questTitleAr: 'مراجعة الكلمات والتأسيس مع الطلبة',
+    questTitleEn: 'Student Literacy & Syllable Club',
+    greetingAr: 'أسير كل صباح من الحي السكني إلى الأكاديمية ثم المكتبة — هل راجعت الحروف اليوم؟',
+    greetingEn: 'Walking daily from the Home Quarter to Academy and Library — ready for a quick literacy warm-up?',
+    colorHex: '#f59e0b',
+  },
+  {
+    id: 'npc-student-zaid',
+    nameAr: 'الطالب زيد — نادي الروبوتات',
+    nameEn: 'Student Zaid · Coding Apprentice',
+    role: 'student',
+    homeX: -22,
+    homeZ: 38,
+    patrolRadius: 3.0,
+    challengeKind: 'coding',
+    questId: 'quest-student-coding-club',
+    questTitleAr: 'خوارزميات نادي الطلبة الصباحي',
+    questTitleEn: 'Morning Student Coding Club',
+    greetingAr: 'أنتقل بين سوق العلم ومختبر الروبوتات لاختبار مسار المسبار الذكي!',
+    greetingEn: 'Commuting between Science Market and Robotics Hub to test rover routing!',
+    colorHex: '#38bdf8',
+  },
+  {
+    id: 'npc-citizen-amira',
+    nameAr: 'أميرة — منسقة القرية والحديقة',
+    nameEn: 'Amira · Village Community Host',
+    role: 'citizen',
+    homeX: -48,
+    homeZ: 52,
+    patrolRadius: 3.2,
+    challengeKind: 'water',
+    questId: 'quest-village-oasis-care',
+    questTitleAr: 'حماية ممر القرية والنهر',
+    questTitleEn: 'Village Bridge & River Stewardship',
+    greetingAr: 'مرحبًا بك في أحياء رتقاء! تفقّد نُزُل القرية الجنوبية وجسر العبور نحو الميناء.',
+    greetingEn: 'Welcome to our living quarters! Check out the South Village Inn and riverfront promenade.',
+    colorHex: '#10b981',
+  },
 ];
 
 export const WORLD_RELICS: readonly WorldRelicDef[] = [
@@ -436,6 +501,26 @@ export const WORLD_RELICS: readonly WorldRelicDef[] = [
     x: 84,
     z: -86,
     colorHex: '#a855f7',
+  },
+  {
+    id: 'relic-crystal-quartz',
+    nameAr: 'بلورة الكوارتز الصافية',
+    nameEn: 'Mountain Cave Quartz Crystal',
+    clueAr: 'داخل الكهف البلوري في الجبال الشمالية',
+    clueEn: 'Inside the Northern Crystal Cave Chamber',
+    x: -24,
+    z: -86,
+    colorHex: '#2dd4bf',
+  },
+  {
+    id: 'relic-village-lantern',
+    nameAr: 'فانوس القرية والتأسيس',
+    nameEn: 'South Village Knowledge Lantern',
+    clueAr: 'ساحة نُزُل القرية الجنوبية الغربية',
+    clueEn: 'South-West Village Pavilion Courtyard',
+    x: -64,
+    z: 75,
+    colorHex: '#fbbf24',
   },
 ];
 
@@ -657,6 +742,20 @@ export const CITY_BUILDINGS: readonly BuildingCollider[] = [
     kind: 'vault',
     color: 0x1e293b,
     accent: 0xa855f7,
+    enterable: true,
+    doorSide: 'south',
+  },
+  // Enterable Mountain Crystal Geology Cave in Northern Ridge
+  {
+    id: 'cave-geology',
+    x: -24,
+    z: -86,
+    halfW: 6.5,
+    halfD: 5.5,
+    height: 5.2,
+    kind: 'cave',
+    color: 0x334155,
+    accent: 0x2dd4bf,
     enterable: true,
     doorSide: 'south',
   },

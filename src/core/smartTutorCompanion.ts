@@ -55,6 +55,10 @@ export interface TutorLessonCard {
   readonly exampleEn: string;
   readonly hintAr: string;
   readonly hintEn: string;
+  readonly scienceFactAr?: string;
+  readonly scienceFactEn?: string;
+  readonly gameAbilityNoteAr?: string;
+  readonly gameAbilityNoteEn?: string;
   readonly microSim: TutorMicroSim;
 }
 
@@ -217,6 +221,55 @@ export function buildTutorLessons(
       },
     },
     {
+      id: 'tutor-mid-chemistry-ph',
+      tier: 'intermediate',
+      domainId: 'chemistry',
+      titleAr: 'معايرة الحمض والقاعدة (pH 7.0)',
+      titleEn: 'Acid-Base Neutralization (pH 7.0)',
+      voiceScriptAr: `لدينا محلول حمضي عند درجة pH تساوي ${(7 - (2 + (s % 4)) * 0.5).toFixed(1)}. أضف القطرات المتوازنة للوصول إلى التعادل التام pH 7.0.`,
+      voiceScriptEn: `Neutralize the solution step by step using base drops to reach pH 7.0 safely.`,
+      explanationAr: 'كل قطرة قاعدة ترفع رقم الحموضة pH بمقدار 0.5 حتى يتوازن المحلول عند النقطة المتعادلة 7.0.',
+      explanationEn: 'Each base drop raises pH by 0.5 until neutral equilibrium at pH 7.0 is reached.',
+      exampleAr: `من pH ${(7 - (2 + (s % 4)) * 0.5).toFixed(1)} إلى 7.0 بمقدار +0.5 لكل قطرة.`,
+      exampleEn: `From pH ${(7 - (2 + (s % 4)) * 0.5).toFixed(1)} up to 7.0 (+0.5 per drop).`,
+      hintAr: `احسب الفرق عن 7.0 ثم اضرب في 2 لمعرفة عدد القطرات.`,
+      hintEn: `Compute (7.0 - start pH) × 2 to find the needed drop count.`,
+      microSim: {
+        labelAr: 'عدد قطرات المعادلة',
+        labelEn: 'Neutralizing Base Drops',
+        unit: 'قطرة',
+        min: 1,
+        max: 8,
+        step: 1,
+        defaultVal: 1,
+        targetVal: 2 + (s % 4),
+        tolerance: 0,
+        formulaAr: `pH = ${(7 - (2 + (s % 4)) * 0.5).toFixed(1)} + (drops × 0.5)`,
+        formulaEn: `pH = ${(7 - (2 + (s % 4)) * 0.5).toFixed(1)} + (drops × 0.5)`,
+        evaluate: (val) => {
+          const targetDrops = 2 + (s % 4);
+          const startPh = 7 - targetDrops * 0.5;
+          const curPh = Number((startPh + val * 0.5).toFixed(1));
+          return {
+            ok: val === targetDrops,
+            outputDisplay: `pH ${curPh}`,
+            feedbackAr:
+              val === targetDrops
+                ? `تعادل كيميائي دقيق عند pH 7.0 باستخدام ${val} قطرات!`
+                : curPh < 7
+                  ? `المحلول ما زال حمضيًا (pH ${curPh}) — أضف قطرات أكثر.`
+                  : `تجاوزت التعادل إلى وسط قاعدي (pH ${curPh}) — قلل القطرات.`,
+            feedbackEn:
+              val === targetDrops
+                ? `Exact neutral balance at pH 7.0 with ${val} drops!`
+                : curPh < 7
+                  ? `Still acidic (pH ${curPh}) — add more base drops.`
+                  : `Overshot to basic (pH ${curPh}) — dial back drops.`,
+          };
+        },
+      },
+    },
+    {
       id: 'tutor-pro-solar-loop',
       tier: 'pro',
       domainId: 'coding',
@@ -304,5 +357,101 @@ export function buildTutorDiagnosticPlan(
     recommendedLessonId: matched.id,
     coachingAr,
     coachingEn,
+  };
+}
+
+export interface LearnerErrorDiagnosis {
+  readonly category: 'aligned' | 'underestimated' | 'overestimated' | 'extreme_overshoot';
+  readonly causeAr: string;
+  readonly causeEn: string;
+  readonly nextStepAr: string;
+  readonly nextStepEn: string;
+}
+
+/**
+ * Pure diagnostic helper that analyzes *why* a learner's slider/experiment input missed
+ * the scientific target and offers clear, non-spoiling corrective reasoning.
+ */
+export function diagnoseLearnerError(
+  lesson: TutorLessonCard,
+  submittedVal: number,
+): LearnerErrorDiagnosis {
+  const { targetVal, tolerance, min, max } = lesson.microSim;
+  const diff = submittedVal - targetVal;
+  if (Math.abs(diff) <= tolerance) {
+    return {
+      category: 'aligned',
+      causeAr: 'فهم دقيق! القيمة المختارة تتوافق مع القانون العلمي ضمن هامش الأمان.',
+      causeEn: 'Accurate reasoning! Your value satisfies the scientific model within tolerance.',
+      nextStepAr: 'جرّب الآن تطبيق نفس القانون في جهاز ثلاثي الأبعاد أو بعثة تعاونية.',
+      nextStepEn: 'Now apply this principle on a live 3D apparatus or cooperative expedition.',
+    };
+  }
+  const span = Math.max(1, max - min);
+  if (Math.abs(diff) >= span * 0.45) {
+    return {
+      category: 'extreme_overshoot',
+      causeAr:
+        diff > 0
+          ? 'قيمة مرتفعة جدًا مقارنة بالمعطيات — قد تكون استخدمت جمعًا أو ضربًا بدل القسمة أو المعايرة الدقيقة.'
+          : 'قيمة منخفضة جدًا مقارنة بالمعطيات — تحقق من الوحدات أو اتجاه التغيير المطلوب.',
+      causeEn:
+        diff > 0
+          ? 'Far above target — check whether you multiplied/added instead of calibrating down.'
+          : 'Far below target — recheck the units and formula direction.',
+      nextStepAr: 'اقرأ المعادلة أدناه ببطء ثم اقترب تدريجيًا خطوة بخطوة.',
+      nextStepEn: 'Review the formula below and step closer gradually.',
+    };
+  }
+  return {
+    category: diff < 0 ? 'underestimated' : 'overestimated',
+    causeAr:
+      diff < 0
+        ? 'أقرب إلى الصواب لكنك قلّلت الأثر الفعلي للمتغير (قيمة أقل من المطلوب).'
+        : 'قريب جدًا لكن القيمة أعلى قليلًا مما تحتاجه حالة الاتزان.',
+    causeEn:
+      diff < 0
+        ? 'Close, but slightly under-compensated for the active variable.'
+        : 'Very close, slightly above equilibrium.',
+    nextStepAr: diff < 0 ? 'ارفع المؤشر قليلًا ولاحظ تغيّر النتيجة.' : 'اخفض المؤشر قليلًا حتى يتحقق التوازن.',
+    nextStepEn: diff < 0 ? 'Raise the slider slightly and observe the readout.' : 'Lower the slider slightly until balanced.',
+  };
+}
+
+export function getLessonFactVsAbilityNote(lesson: TutorLessonCard): {
+  factAr: string;
+  factEn: string;
+  gameAr: string;
+  gameEn: string;
+} {
+  if (lesson.scienceFactAr && lesson.scienceFactEn && lesson.gameAbilityNoteAr && lesson.gameAbilityNoteEn) {
+    return {
+      factAr: lesson.scienceFactAr,
+      factEn: lesson.scienceFactEn,
+      gameAr: lesson.gameAbilityNoteAr,
+      gameEn: lesson.gameAbilityNoteEn,
+    };
+  }
+  if (lesson.domainId === 'chemistry') {
+    return {
+      factAr: 'حقيقة علمية: مقياس pH يتراوح من 0 (حمضي قوي) إلى 14 (قاعدي قوي)، والمتعادل عند 7.0 للماء النقي.',
+      factEn: 'Real Fact: pH runs 0 (strong acid) to 14 (strong base); pure water is neutral at 7.0.',
+      gameAr: 'قدرة خيالية باللعبة: قنبلة التعادل الكيميائي تبطل سحب الطاقة بأسلوب بصري رمزي فقط.',
+      gameEn: 'Game Mechanic: Neutralizer orbs visually represent balancing in competitive play.',
+    };
+  }
+  if (lesson.domainId === 'coding') {
+    return {
+      factAr: 'حقيقة علمية: حلقات التتبع الشمسي تعدّل زاوية اللوح وفق ارتفاع الشمس لرفع الكفاءة الكهربائية.',
+      factEn: 'Real Fact: Solar trackers align panels with sun elevation to maximize real irradiance capture.',
+      gameAr: 'قدرة خيالية باللعبة: درع الكود الرقمي تمثيل تعليمي للمنطق البرمجي وليس سلاحًا حقيقيًا.',
+      gameEn: 'Game Mechanic: Code shields are stylized educational metaphors for logic rules.',
+    };
+  }
+  return {
+    factAr: 'حقيقة علمية: القوانين المعروضة (العد، الانعكاس، العزم، المقاومة) مبنية على علوم حقيقية موثوقة.',
+    factEn: 'Real Fact: Formulas shown here (counting, reflection, torque, resistance) match real-world science.',
+    gameAr: 'قدرة خيالية باللعبة: مؤثرات الرنين والدروع الرقمية مصممة للمتعة التعليمية فقط.',
+    gameEn: 'Game Mechanic: Energy beams and resonance shields are fictional visual cues for learning play.',
   };
 }

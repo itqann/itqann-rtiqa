@@ -574,6 +574,161 @@ const CORE_GRAND_ADVENTURES: readonly GrandAdventureDef[] = [
       ];
     },
   },
+  {
+    id: 'grand-crystal-cave-expedition',
+    titleAr: 'بعثة الكهف البلوري وعلم الجيولوجيا',
+    titleEn: 'Crystal Cave Geology & Acoustics Expedition',
+    summaryAr:
+      'ادخل الكهف البلوري شمال الجبال لمعايرة رنان الكوارتز، ثم تحقق من كثافة المعادن في مرصد الجامعة.',
+    summaryEn:
+      'Enter the northern Crystal Cave chamber to tune the quartz acoustic resonator, then verify mineral density at the Observatory.',
+    rarity: 'epic',
+    rewardXp: 205,
+    rewardCoins: 165,
+    rewardGems: 6,
+    rareBadgeId: 'badge-crystal-geologist',
+    rareTitleAr: 'خبير الجيولوجيا والبلورات',
+    rareTitleEn: 'Crystal Cave Geologist',
+    rareToolId: 'tool-geo-sonar',
+    buildStages: (seed) => {
+      const rng = makeSeedRng(seed + 606);
+      const echoDist = 30 + Math.floor(rng() * 4) * 15; // 30, 45, 60, 75 m
+      const roundTrip = echoDist * 2;
+      const massG = 24 + Math.floor(rng() * 4) * 12; // 24, 36, 48, 60 g
+      const volCm3 = 6 + Math.floor(rng() * 2) * 6; // 6 or 12
+      const density = Number((massG / volCm3).toFixed(1));
+
+      return [
+        {
+          stageIndex: 0,
+          regionId: 'region-astronomy-cosmos',
+          buildingId: 'cave-geology',
+          requiredRigId: 'rig-cave-crystal',
+          waypointX: -24,
+          waypointZ: -86,
+          titleAr: '1. الكهف البلوري: مسح الصدى الجيولوجي',
+          titleEn: '1. Crystal Cave Chamber: Acoustic Echo Depth',
+          clueAr: 'ادخل الكهف البلوري (-24, -86) وعاير رنان الكوارتز ثم احسب مسافة الصدى.',
+          clueEn: 'Enter Crystal Cave (-24, -86), lock the quartz resonator, and compute echo path.',
+          challengePromptAr: `يرتد الصوت من جدار بلوري يبعد ${echoDist} م ذهابًا وإيابًا إلى الحساس. ما إجمالي المسافة المقطوعة؟`,
+          challengePromptEn: `A sonar ping travels ${echoDist} m to a quartz wall and bounces back. What total distance does it cover?`,
+          choices: rotateChoices(
+            [
+              { id: 'ans', labelAr: `${roundTrip} م`, labelEn: `${roundTrip} m` },
+              { id: 'w1', labelAr: `${echoDist} م`, labelEn: `${echoDist} m` },
+              { id: 'w2', labelAr: `${roundTrip + 20} م`, labelEn: `${roundTrip + 20} m` },
+            ],
+            rng,
+          ),
+          correctChoiceId: 'ans',
+          rewardSecretAr: 'حُدد مسار العرق البلوري النقي تحت قبة المرصد!',
+          rewardSecretEn: 'Mapped pure quartz vein beneath the mountain ridge!',
+        },
+        {
+          stageIndex: 1,
+          regionId: 'region-astronomy-cosmos',
+          buildingId: 'obs-base',
+          requiredRigId: 'rig-obs-telescope',
+          waypointX: 0,
+          waypointZ: -56,
+          titleAr: '2. مختبر الصخور بالمرصد: حساب الكثافة (ρ = m / V)',
+          titleEn: '2. Mountain Lab: Crystal Density Check (ρ = m / V)',
+          clueAr: 'توجّه إلى المرصد (0, -56) وعاير المنظار ثم احسب كثافة العينة البلورية.',
+          clueEn: 'Head to the Observatory (0, -56), calibrate the telescope, and verify mineral density.',
+          challengePromptAr: `عينة بلور كتلتها ${massG} جم وحجمها ${volCm3} سم³. ما كثافتها (جم/سم³)؟`,
+          challengePromptEn: `A quartz sample has mass ${massG}g and volume ${volCm3} cm³. What is its density (g/cm³)?`,
+          choices: rotateChoices(
+            [
+              { id: 'ans', labelAr: `${density} جم/سم³`, labelEn: `${density} g/cm³` },
+              { id: 'w1', labelAr: `${density + 2} جم/سم³`, labelEn: `${density + 2} g/cm³` },
+              { id: 'w2', labelAr: `${massG + volCm3} جم/سم³`, labelEn: `${massG + volCm3} g/cm³` },
+            ],
+            rng,
+          ),
+          correctChoiceId: 'ans',
+          rewardSecretAr: 'نُقشت نتائج الكهف البلوري وحصلت على سونار الجيولوجيا النادر!',
+          rewardSecretEn: 'Logged Crystal Cave spectrum and claimed the Rare Geo-Sonar tool!',
+        },
+      ];
+    },
+  },
+  {
+    id: 'grand-bridge-storm-rescue',
+    titleAr: 'مهمة إنقاذ جسر العاصفة والسد',
+    titleEn: 'Storm Bridge Truss & Floodgate Rescue',
+    summaryAr:
+      'ازِن أحمال الجسر النهري أثناء العاصفة الهندسية، ثم وجّه بوابات تصريف المياه في المصنع النظيف.',
+    summaryEn:
+      'Stabilize river bridge truss loads during storm surge, then regulate floodgate outflow at the Harbor Eco-Factory.',
+    rarity: 'rare',
+    rewardXp: 190,
+    rewardCoins: 155,
+    rewardGems: 5,
+    rareBadgeId: 'badge-storm-rescuer',
+    rareTitleAr: 'حارس الجسور والطوارئ',
+    rareTitleEn: 'Storm Bridge Guardian',
+    rareToolId: 'tool-storm-anchor',
+    buildStages: (seed) => {
+      const rng = makeSeedRng(seed + 707);
+      const armM = 4;
+      const loadN = 20 + Math.floor(rng() * 4) * 8; // 20, 28, 36, 44 -> /4 clean
+      const counterF = loadN / armM;
+      const areaM2 = 3 + Math.floor(rng() * 4); // 3..6
+      const velMs = 4 + Math.floor(rng() * 3); // 4..6
+      const flowQ = areaM2 * velMs;
+
+      return [
+        {
+          stageIndex: 0,
+          regionId: 'region-science-physics',
+          waypointX: 34,
+          waypointZ: 14,
+          titleAr: '1. جسر العبور الشرقي: موازنة دعامة العاصفة',
+          titleEn: '1. East River Bridge: Storm Truss Equilibrium',
+          clueAr: 'اقترب من جسر العبور (34, 14) واحسب القوة اللازمة لتثبيت الدعامة.',
+          clueEn: 'Inspect East River Bridge (34, 14) and solve the storm truss force.',
+          challengePromptAr: `عزم الرياح على الجسر ${loadN} N·m والرافعة بطول ${armM} م. كم نيوتن مطلوب للتثبيت (F = T / r)؟`,
+          challengePromptEn: `Storm wind torque reaches ${loadN} N·m across a ${armM}m truss lever. What force stabilizes the deck (F = T / r)?`,
+          choices: rotateChoices(
+            [
+              { id: 'ans', labelAr: `${counterF} N`, labelEn: `${counterF} N` },
+              { id: 'w1', labelAr: `${loadN + armM} N`, labelEn: `${loadN + armM} N` },
+              { id: 'w2', labelAr: `${counterF + 3} N`, labelEn: `${counterF + 3} N` },
+            ],
+            rng,
+          ),
+          correctChoiceId: 'ans',
+          rewardSecretAr: 'استقر جسر العبور وتوجّه الآن لبوابة تصريف النهر بالمصنع البيئي!',
+          rewardSecretEn: 'Bridge span secured! Route floodgate sensors at Harbor Eco-Factory.',
+        },
+        {
+          stageIndex: 1,
+          regionId: 'region-bio-island',
+          buildingId: 'harbor-factory',
+          requiredRigId: 'rig-factory-turbine',
+          waypointX: -94,
+          waypointZ: 34,
+          titleAr: '2. بوابة المصنع النظيف: معدل تصريف الفيضان',
+          titleEn: '2. Harbor Eco-Factory: Spillway Flow Rate',
+          clueAr: 'ادخل المصنع النظيف (-94, 34) وعاير التوربين ثم احسب تدفق التصريف (Q = A × v).',
+          clueEn: 'Enter Harbor Eco-Factory (-94, 34), calibrate the turbine, and solve Q = A × v.',
+          challengePromptAr: `مقطع قناة التصريف ${areaM2} م² وسرعة الماء ${velMs} م/ث. ما معدل التدفق الآمن (م³/ث)؟`,
+          challengePromptEn: `Spillway cross-section is ${areaM2} m² at water velocity ${velMs} m/s. Compute safe flow rate (m³/s):`,
+          choices: rotateChoices(
+            [
+              { id: 'ans', labelAr: `${flowQ} م³/ث`, labelEn: `${flowQ} m³/s` },
+              { id: 'w1', labelAr: `${areaM2 + velMs} م³/ث`, labelEn: `${areaM2 + velMs} m³/s` },
+              { id: 'w2', labelAr: `${flowQ + 4} م³/ث`, labelEn: `${flowQ + 4} m³/s` },
+            ],
+            rng,
+          ),
+          correctChoiceId: 'ans',
+          rewardSecretAr: 'تم إنقاذ الجسر ومجرى النهر! نلت وسام حارس الجسور ومثبّت العاصفة.',
+          rewardSecretEn: 'Bridge and river secured! Unlocked Storm Bridge Guardian Seal & Anchor.',
+        },
+      ];
+    },
+  },
 ];
 
 export function registerGrandAdventure(def: GrandAdventureDef): void {
@@ -745,3 +900,206 @@ export function solveGrandAdventureStage(
     rareToolId: allDone ? def.rareToolId : undefined,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Phase 15: Cooperative Multi-Discipline Expeditions (Anti-Leech Personal Mastery)
+// ---------------------------------------------------------------------------
+
+export type CoopRoleId = 'engineer' | 'chemist' | 'navigator' | 'historian';
+
+export interface CoopRoleDef {
+  readonly roleId: CoopRoleId;
+  readonly labelAr: string;
+  readonly labelEn: string;
+  readonly taskPromptAr: string;
+  readonly taskPromptEn: string;
+  readonly requiredSkillAr: string;
+  readonly requiredSkillEn: string;
+  readonly masteryXp: number;
+  readonly masteryBadgeId: string;
+}
+
+export interface CoopExpeditionDef {
+  readonly id: string;
+  readonly titleAr: string;
+  readonly titleEn: string;
+  readonly summaryAr: string;
+  readonly summaryEn: string;
+  readonly targetRegionId: string;
+  readonly waypointX: number;
+  readonly waypointZ: number;
+  readonly teamBonusXp: number;
+  readonly roles: readonly CoopRoleDef[];
+}
+
+export interface CoopExpeditionState {
+  readonly expeditionId: string;
+  readonly completedRoles: Readonly<Record<string, string>>; // roleId -> contributorId
+  readonly personalMasteryByUser: Readonly<Record<string, readonly CoopRoleId[]>>;
+  readonly teamCompleted: boolean;
+}
+
+export const COOP_EXPEDITIONS: readonly CoopExpeditionDef[] = [
+  {
+    id: 'coop-bridge-flood-rescue',
+    titleAr: 'عملية إنقاذ جسر النهر والسد (تعاونية)',
+    titleEn: 'River Bridge & Floodgate Rescue (Co-op)',
+    summaryAr:
+      'يتعاون مهندس الجسر وكيميائي التنقية وملاح القارب لتأمين المعبر النهري. كل عضو ينال إتقان دوره فقط دون احتساب تلقائي.',
+    summaryEn:
+      'Bridge engineer, purifier chemist, and boat navigator coordinate to secure the river. Personal mastery is awarded strictly per role solved.',
+    targetRegionId: 'region-science-physics',
+    waypointX: 34,
+    waypointZ: 14,
+    teamBonusXp: 90,
+    roles: [
+      {
+        roleId: 'engineer',
+        labelAr: 'مهندس الجسر',
+        labelEn: 'Bridge Engineer',
+        taskPromptAr: 'ثبّت دعامات الجسر المثلثية وتأكد من معامل أمان ≥ 1.5.',
+        taskPromptEn: 'Reinforce bridge truss bays and achieve Safety Factor >= 1.5.',
+        requiredSkillAr: 'ميكانيكا الإجهاد والعزم',
+        requiredSkillEn: 'Bending Stress & Torque',
+        masteryXp: 65,
+        masteryBadgeId: 'coop-mastery-bridge-engineer',
+      },
+      {
+        roleId: 'chemist',
+        labelAr: 'كيميائي التنقية',
+        labelEn: 'Purifier Chemist',
+        taskPromptAr: 'وازن حموضة مياه المصنع البيئي عند pH 7.0 قبل فتح البوابة.',
+        taskPromptEn: 'Neutralize Eco-Factory river water to pH 7.0 before spillway release.',
+        requiredSkillAr: 'توازن الأحماض والتركيز',
+        requiredSkillEn: 'pH & Concentration Balance',
+        masteryXp: 65,
+        masteryBadgeId: 'coop-mastery-river-chemist',
+      },
+      {
+        roleId: 'navigator',
+        labelAr: 'ملاح الإنقاذ',
+        labelEn: 'Rescue Navigator',
+        taskPromptAr: 'وجّه القارب عبر التيار النهري بسرعة آمنة وحدد مسار الإمداد.',
+        taskPromptEn: 'Guide the river boat along the safe current channel with supplies.',
+        requiredSkillAr: 'المتجهات والسرعة النسبية',
+        requiredSkillEn: 'Vectors & Flow Velocity',
+        masteryXp: 60,
+        masteryBadgeId: 'coop-mastery-river-navigator',
+      },
+    ],
+  },
+  {
+    id: 'coop-quantum-observatory-link',
+    titleAr: 'ربط المرصد والمختبر السري (متعددة التخصصات)',
+    titleEn: 'Observatory-to-Vault Science Link (Multi-Discipline)',
+    summaryAr:
+      'بعثة فريق تجمع بين الملاح الفلكي ومهندس الدوائر ومؤرخ الشيفرة التراثية لفتح إشارة الرصد الكمي.',
+    summaryEn:
+      'Team expedition combining astro-navigation, circuit engineering, and heritage decoding to activate the quantum relay.',
+    targetRegionId: 'region-astronomy-cosmos',
+    waypointX: 0,
+    waypointZ: -56,
+    teamBonusXp: 110,
+    roles: [
+      {
+        roleId: 'navigator',
+        labelAr: 'ملاح الفلك',
+        labelEn: 'Astro Navigator',
+        taskPromptAr: 'اضبط زاوية مرآة المرصد لتطابق زاوية السقوط تمامًا.',
+        taskPromptEn: 'Align the Observatory mirror so reflection matches incidence.',
+        requiredSkillAr: 'البصريات والانعكاس',
+        requiredSkillEn: 'Optics & Reflection Law',
+        masteryXp: 70,
+        masteryBadgeId: 'coop-mastery-astro-navigator',
+      },
+      {
+        roleId: 'engineer',
+        labelAr: 'مهندس الدوائر',
+        labelEn: 'Circuit Engineer',
+        taskPromptAr: 'شغّل مرسل الإشارة وفق قانون أوم دون تجاوز التيار الآمن.',
+        taskPromptEn: 'Power the relay transmitter via Ohm’s law inside safe wire limits.',
+        requiredSkillAr: 'الدوائر وقانون أوم',
+        requiredSkillEn: 'Circuits & Ohm’s Law',
+        masteryXp: 70,
+        masteryBadgeId: 'coop-mastery-circuit-engineer',
+      },
+      {
+        roleId: 'historian',
+        labelAr: 'مؤرخ الشيفرة',
+        labelEn: 'Cipher Historian',
+        taskPromptAr: 'فك نقش البوابة التراثية واربطه بتردد المختبر الكمي.',
+        taskPromptEn: 'Decode the heritage inscription and pair it with the vault frequency.',
+        requiredSkillAr: 'المنطق واللغة والتاريخ',
+        requiredSkillEn: 'Logic, Language & Heritage',
+        masteryXp: 65,
+        masteryBadgeId: 'coop-mastery-cipher-historian',
+      },
+    ],
+  },
+];
+
+export function createInitialCoopState(expeditionId: string): CoopExpeditionState {
+  return {
+    expeditionId,
+    completedRoles: {},
+    personalMasteryByUser: {},
+    teamCompleted: false,
+  };
+}
+
+/**
+ * Marks a single role completed ONLY for `contributorId` (anti-leeching rule:
+ * teammates never automatically receive mastery for roles solved by someone else).
+ */
+export function contributeCoopRole(
+  state: CoopExpeditionState,
+  roleId: CoopRoleId,
+  contributorId: string,
+  taskVerified: boolean,
+): {
+  ok: boolean;
+  reason?: 'invalid_expedition' | 'invalid_role' | 'unverified' | 'already_claimed';
+  xpAwardedToContributor: number;
+  teamBonusXp: number;
+  badgeUnlockedForContributor?: string;
+  nextState: CoopExpeditionState;
+} {
+  const def = COOP_EXPEDITIONS.find((e) => e.id === state.expeditionId);
+  if (!def) {
+    return { ok: false, reason: 'invalid_expedition', xpAwardedToContributor: 0, teamBonusXp: 0, nextState: state };
+  }
+  const role = def.roles.find((r) => r.roleId === roleId);
+  if (!role) {
+    return { ok: false, reason: 'invalid_role', xpAwardedToContributor: 0, teamBonusXp: 0, nextState: state };
+  }
+  if (!taskVerified || !contributorId.trim()) {
+    return { ok: false, reason: 'unverified', xpAwardedToContributor: 0, teamBonusXp: 0, nextState: state };
+  }
+  if (state.completedRoles[roleId]) {
+    return { ok: false, reason: 'already_claimed', xpAwardedToContributor: 0, teamBonusXp: 0, nextState: state };
+  }
+
+  const nextCompletedRoles = { ...state.completedRoles, [roleId]: contributorId };
+  const prevMine = state.personalMasteryByUser[contributorId] ?? [];
+  const nextMine = prevMine.includes(roleId) ? prevMine : [...prevMine, roleId];
+  const nextPersonal = {
+    ...state.personalMasteryByUser,
+    [contributorId]: nextMine,
+  };
+  const teamCompleted = def.roles.every((r) => Boolean(nextCompletedRoles[r.roleId]));
+  const justFinishedTeam = teamCompleted && !state.teamCompleted;
+
+  return {
+    ok: true,
+    xpAwardedToContributor: role.masteryXp,
+    teamBonusXp: justFinishedTeam ? def.teamBonusXp : 0,
+    badgeUnlockedForContributor: role.masteryBadgeId,
+    nextState: {
+      expeditionId: state.expeditionId,
+      completedRoles: nextCompletedRoles,
+      personalMasteryByUser: nextPersonal,
+      teamCompleted,
+    },
+  };
+}
+

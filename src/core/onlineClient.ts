@@ -2,6 +2,12 @@ import { MapId, WeatherKind } from './catalog';
 import { ChallengeKind } from './challenges';
 import { MatchMode, ResonanceElement } from './matchEngine';
 import type { ArenaMatchResult, ArenaRobotSnapshot, RobotBehaviorId, RobotPolicy } from './advancedAiSystems';
+import {
+  detectNativeStandaloneShell,
+  isJsonHttpResponse,
+  resolveServerConnectionState,
+  ServerConnectionState,
+} from './deviceAndHudConfig';
 
 export interface RankTier {
   id: string;
@@ -297,7 +303,14 @@ class RtiqaOnlineClient {
   private remotePlayers = new Map<string, RemotePlayerState>();
   private callbacks: OnlineCallbacks = {};
   private reconnectTimer: number | null = null;
+  private wsConnectTimeout: number | null = null;
   private lastStateSentAt = 0;
+  private checkingConnection = true;
+  private apiReachable = false;
+  private standaloneNoBackend = false;
+  private wsReconnectAttempt = 0;
+  private connectionState: ServerConnectionState = 'checking';
+  private stateListeners = new Set<(state: ServerConnectionState) => void>();
 
   constructor() {
     // Keep bearer token strictly in JS memory (never persist in localStorage/sessionStorage).
@@ -309,6 +322,59 @@ class RtiqaOnlineClient {
     } catch {
       // Ignore storage errors
     }
+    this.standaloneNoBackend =
+      typeof window !== 'undefined' &&
+      detectNativeStandaloneShell(
+        {
+          protocol: window.location.protocol,
+          hostname: window.location.hostname,
+          port: window.location.port,
+        },
+        RAW_API_BASE,
+      );
+    this.refreshConnectionState(false);
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('online', () => {
+        if (this.standaloneNoBackend || this.isConnected()) return;
+        this.wsReconnectAttempt = 0;
+        this.authRetryAfterUntil = 0;
+        void this.ensureSession();
+      });
+    }
+  }
+
+  private refreshConnectionState(notifyStatusCallback = true): void {
+    const next = resolveServerConnectionState({
+      checking: this.checkingConnection,
+      wsConnected: this.isConnected(),
+      apiReachable: this.apiReachable,
+      standaloneNoBackend: this.standaloneNoBackend,
+    });
+    if (next !== this.connectionState) {
+      this.connectionState = next;
+      for (const listener of this.stateListeners) {
+        try {
+          listener(next);
+        } catch {
+          // Ignore listener exceptions
+        }
+      }
+    }
+    if (notifyStatusCallback) {
+      this.callbacks.onStatus?.(this.isConnected());
+    }
+  }
+
+  public getConnectionState(): ServerConnectionState {
+    return this.connectionState;
+  }
+
+  public subscribeConnectionState(listener: (state: ServerConnectionState) => void): () => void {
+    this.stateListeners.add(listener);
+    listener(this.connectionState);
+    return () => {
+      this.stateListeners.delete(listener);
+    };
   }
 
   public setCallbacks(cb: OnlineCallbacks): void {
@@ -336,6 +402,30 @@ class RtiqaOnlineClient {
     return h;
   }
 
+  private async readJsonIfValid<T>(res: Response): Promise<T | null> {
+    if (!isJsonHttpResponse(res.headers.get('content-type'), res.status)) {
+      return null;
+    }
+    try {
+      return (await res.json()) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  private async fetchWithTimeout(url: string, init?: RequestInit, timeoutMs = 4500): Promise<Response> {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+      return await fetch(url, {
+        ...init,
+        signal: controller?.signal,
+      });
+    } finally {
+      if (timer !== null) window.clearTimeout(timer);
+    }
+  }
+
   private sessionInFlight: Promise<OnlineAccount | null> | null = null;
   private lastSessionVerifiedAt = 0;
   private authRetryAfterUntil = 0;
@@ -360,10 +450,15 @@ class RtiqaOnlineClient {
     const isRoutineCheck = !displayName && !ageBracket;
     if (isRoutineCheck) {
       if (this.account && Date.now() - this.lastSessionVerifiedAt < 30_000) {
+        this.checkingConnection = false;
+        this.apiReachable = true;
+        this.refreshConnectionState();
         this.connectWs();
         return this.account;
       }
       if (Date.now() < this.authRetryAfterUntil) {
+        this.checkingConnection = false;
+        this.refreshConnectionState();
         return this.account;
       }
       if (this.sessionInFlight) {
@@ -371,34 +466,58 @@ class RtiqaOnlineClient {
       }
     }
 
+    this.checkingConnection = true;
+    this.refreshConnectionState(false);
+
     const run = async (): Promise<OnlineAccount | null> => {
       try {
         // Restore existing session from either in-memory Bearer token OR HttpOnly cookie
         if (isRoutineCheck) {
-          const statusRes = await fetch(resolveApiUrl('/api/v1/auth/status'), {
+          const statusRes = await this.fetchWithTimeout(resolveApiUrl('/api/v1/auth/status'), {
             headers: this.getHeaders(),
             credentials: API_CREDENTIALS,
           });
           if (statusRes.ok) {
-            const data = (await statusRes.json()) as { authenticated: boolean; account: OnlineAccount | null };
+            const data = await this.readJsonIfValid<{ authenticated: boolean; account: OnlineAccount | null }>(statusRes);
+            if (!data) {
+              // Received non-JSON response (e.g., static HTML SPA fallback in Capacitor shell)
+              this.apiReachable = false;
+              this.checkingConnection = false;
+              this.authRetryAfterUntil = Date.now() + 30_000;
+              this.refreshConnectionState();
+              return this.account;
+            }
+            this.apiReachable = true;
+            this.standaloneNoBackend = false;
             if (data.authenticated && data.account) {
               this.account = data.account;
               this.lastSessionVerifiedAt = Date.now();
+              this.checkingConnection = false;
+              this.refreshConnectionState();
               this.connectWs();
               return this.account;
             }
             this.persistToken(null);
             this.account = null;
+          } else if (statusRes.status === 404 && this.standaloneNoBackend) {
+            this.apiReachable = false;
+            this.checkingConnection = false;
+            this.authRetryAfterUntil = Date.now() + 30_000;
+            this.refreshConnectionState();
+            return this.account;
           } else if (statusRes.status === 429 || statusRes.status >= 500) {
             this.recordRetryAfter(statusRes);
+            this.checkingConnection = false;
+            this.refreshConnectionState();
             return this.account;
           } else if (statusRes.status === 401) {
+            this.apiReachable = true;
             this.persistToken(null);
             this.account = null;
           }
         }
 
-        const res = await fetch(resolveApiUrl('/api/v1/auth/session'), {
+        const res = await this.fetchWithTimeout(resolveApiUrl('/api/v1/auth/session'), {
           method: 'POST',
           headers: this.getHeaders(),
           credentials: API_CREDENTIALS,
@@ -408,19 +527,35 @@ class RtiqaOnlineClient {
           if (res.status === 429 || res.status >= 500) {
             this.recordRetryAfter(res);
           }
+          this.apiReachable = false;
+          this.checkingConnection = false;
+          this.refreshConnectionState();
           return this.account;
         }
-        const data = (await res.json()) as { token?: string; account: OnlineAccount };
+        const data = await this.readJsonIfValid<{ token?: string; account: OnlineAccount }>(res);
+        if (!data || !data.account) {
+          this.apiReachable = false;
+          this.checkingConnection = false;
+          this.authRetryAfterUntil = Date.now() + 30_000;
+          this.refreshConnectionState();
+          return this.account;
+        }
         if (data.token) {
           this.persistToken(data.token);
         }
+        this.apiReachable = true;
+        this.standaloneNoBackend = false;
         this.account = data.account;
         this.lastSessionVerifiedAt = Date.now();
+        this.checkingConnection = false;
+        this.refreshConnectionState();
         this.connectWs();
         return this.account;
       } catch {
-        this.authRetryAfterUntil = Date.now() + 3000;
-        this.callbacks.onStatus?.(false);
+        this.apiReachable = false;
+        this.checkingConnection = false;
+        this.authRetryAfterUntil = Date.now() + 8000;
+        this.refreshConnectionState();
         return this.account;
       } finally {
         if (isRoutineCheck) {
@@ -436,9 +571,31 @@ class RtiqaOnlineClient {
     return promise;
   }
 
+  public async retryConnection(): Promise<boolean> {
+    if (this.reconnectTimer) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    if (this.wsConnectTimeout) {
+      window.clearTimeout(this.wsConnectTimeout);
+      this.wsConnectTimeout = null;
+    }
+    this.authRetryAfterUntil = 0;
+    this.lastSessionVerifiedAt = 0;
+    this.wsReconnectAttempt = 0;
+    this.checkingConnection = true;
+    this.refreshConnectionState(false);
+    const acct = await this.ensureSession();
+    return Boolean(acct && this.apiReachable);
+  }
+
   public connectWs(): void {
     // Allow WS connection whenever we have an account (browser sends HttpOnly cookie) OR an explicit token
-    if (!this.token && !this.account) return;
+    if ((!this.token && !this.account) || !this.apiReachable) {
+      this.checkingConnection = false;
+      this.refreshConnectionState();
+      return;
+    }
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
       return;
     }
@@ -446,8 +603,24 @@ class RtiqaOnlineClient {
       const url = resolveWsUrl();
       const ws = new WebSocket(url);
       this.ws = ws;
+      if (this.wsConnectTimeout) window.clearTimeout(this.wsConnectTimeout);
+      this.wsConnectTimeout = window.setTimeout(() => {
+        if (this.ws === ws && ws.readyState === WebSocket.CONNECTING) {
+          try {
+            ws.close();
+          } catch {
+            // Ignore close errors
+          }
+          this.checkingConnection = false;
+          this.refreshConnectionState();
+        }
+      }, 4500);
 
       ws.onopen = () => {
+        if (this.wsConnectTimeout) {
+          window.clearTimeout(this.wsConnectTimeout);
+          this.wsConnectTimeout = null;
+        }
         ws.send(JSON.stringify(this.token ? { type: 'auth:hello', token: this.token } : { type: 'auth:hello' }));
       };
 
@@ -456,7 +629,9 @@ class RtiqaOnlineClient {
           const msg = JSON.parse(String(event.data)) as Record<string, unknown>;
           const type = String(msg.type || '');
           if (type === 'auth:ok') {
-            this.callbacks.onStatus?.(true);
+            this.wsReconnectAttempt = 0;
+            this.checkingConnection = false;
+            this.refreshConnectionState();
             if (this.room?.code) {
               ws.send(JSON.stringify({ type: 'room:join', code: this.room.code }));
             }
@@ -679,19 +854,31 @@ class RtiqaOnlineClient {
       };
 
       ws.onclose = () => {
-        this.callbacks.onStatus?.(false);
+        if (this.wsConnectTimeout) {
+          window.clearTimeout(this.wsConnectTimeout);
+          this.wsConnectTimeout = null;
+        }
         this.ws = null;
+        this.checkingConnection = false;
+        this.refreshConnectionState();
         if (this.reconnectTimer) window.clearTimeout(this.reconnectTimer);
+        if (!this.apiReachable || this.wsReconnectAttempt >= 5) {
+          return;
+        }
+        const delayMs = Math.min(30_000, 3500 * Math.pow(2, this.wsReconnectAttempt));
+        this.wsReconnectAttempt += 1;
         this.reconnectTimer = window.setTimeout(() => {
           if (this.token || this.account) this.connectWs();
-        }, 3500);
+        }, delayMs);
       };
 
       ws.onerror = () => {
-        this.callbacks.onStatus?.(false);
+        this.checkingConnection = false;
+        this.refreshConnectionState();
       };
     } catch {
-      this.callbacks.onStatus?.(false);
+      this.checkingConnection = false;
+      this.refreshConnectionState();
     }
   }
 

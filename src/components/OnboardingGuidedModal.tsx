@@ -1,17 +1,25 @@
 import { useState } from 'react';
 import { OUTFIT_OPTIONS, OutfitStyleId } from '../core/catalog';
 import { DifficultyLevel } from '../core/challenges';
+import {
+  AGE_SAFETY_BRACKETS,
+  AgeSafetyBracket,
+  CHALLENGE_LEVEL_META,
+} from '../core/deviceAndHudConfig';
 import { ScientificDiscipline } from '../core/scientificCombatEngine';
 import { DISCIPLINE_PLAYSTYLES } from '../core/combatStrategyEngine';
 
 interface OnboardingGuidedModalProps {
   arabic: boolean;
+  isTouch?: boolean;
   initialOutfit?: OutfitStyleId;
   initialJacketColor?: string;
   initialDifficulty?: DifficultyLevel;
+  initialAgeBracket?: AgeSafetyBracket;
   onSelectLang?: (arabic: boolean) => void;
   onSelectAppearance?: (patch: { outfitStyle?: OutfitStyleId; jacketColor?: string }) => void;
   onSelectDifficulty?: (d: DifficultyLevel) => void;
+  onSelectAgeBracket?: (b: AgeSafetyBracket) => void;
   onClose: () => void;
   onComplete: (doctrine: ScientificDiscipline, destination: 'school' | 'battle' | 'world') => void;
 }
@@ -20,12 +28,15 @@ const JACKET_CHOICES = ['#1f6f7e', '#0ea5e9', '#10b981', '#d97706', '#6366f1', '
 
 export function OnboardingGuidedModal({
   arabic,
+  isTouch = false,
   initialOutfit = 'explorer-jacket',
   initialJacketColor = '#1f6f7e',
   initialDifficulty = 'scholar',
+  initialAgeBracket = 'child',
   onSelectLang,
   onSelectAppearance,
   onSelectDifficulty,
+  onSelectAgeBracket,
   onClose,
   onComplete,
 }: OnboardingGuidedModalProps) {
@@ -35,6 +46,7 @@ export function OnboardingGuidedModal({
   const [outfit, setOutfit] = useState<OutfitStyleId>(initialOutfit);
   const [jacketColor, setJacketColor] = useState<string>(initialJacketColor);
   const [difficulty, setDifficulty] = useState<DifficultyLevel>(initialDifficulty);
+  const [ageBracket, setAgeBracket] = useState<AgeSafetyBracket>(initialAgeBracket);
   const [testedSound, setTestedSound] = useState(false);
 
   const speakText = (text: string) => {
@@ -56,9 +68,9 @@ export function OnboardingGuidedModal({
     <div
       data-testid="onboarding-modal"
       dir={arabic ? 'rtl' : 'ltr'}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#050c12]/88 p-3 sm:p-4"
+      className="safe-hud-inset fixed inset-0 z-50 flex items-center justify-center bg-[#050c12]/88 p-3 sm:p-4"
     >
-      <div className="relative max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-teal-400/40 bg-gradient-to-b from-[#0e2130] to-[#08131e] p-5 text-slate-100 shadow-2xl">
+      <div className="rtiqa-scroll relative max-h-[92dvh] w-full max-w-xl overflow-y-auto rounded-2xl border border-teal-400/40 bg-gradient-to-b from-[#0e2130] to-[#08131e] p-4 text-slate-100 shadow-2xl sm:p-5">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-teal-500/20 pb-3">
           <div className="flex items-center gap-2.5">
@@ -171,17 +183,13 @@ export function OnboardingGuidedModal({
               </div>
             </div>
 
-            {/* Learning Level */}
+            {/* Learning Challenge Level — Decoupled from Age */}
             <div className="space-y-2">
               <span className="text-xs font-bold text-slate-200">
-                {L('مستوى التحدي العلمي (يمكن تغييره لاحقًا):', 'Educational Level (Change Anytime):')}
+                {L('مستوى التحدي العلمي (متاح للجميع ويمكن تغييره بأي وقت):', 'Educational Challenge Level (Open to All Ages):')}
               </span>
-              <div className="grid grid-cols-3 gap-2">
-                {([
-                  { id: 'explorer', icon: '🌱', ar: 'مستكشف', en: 'Explorer', subAr: '7–11 · من الصفر', subEn: '7–11 · Foundations' },
-                  { id: 'scholar', icon: '🔬', ar: 'باحث', en: 'Scholar', subAr: '12–16 · تطبيقي', subEn: '12–16 · Applied' },
-                  { id: 'master', icon: '🚀', ar: 'خبير', en: 'Master', subAr: '17+ · تنافسي', subEn: '17+ · Competitive' },
-                ] as const).map((lvl) => (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {CHALLENGE_LEVEL_META.map((lvl, idx) => (
                   <button
                     key={lvl.id}
                     type="button"
@@ -189,18 +197,52 @@ export function OnboardingGuidedModal({
                       setDifficulty(lvl.id);
                       onSelectDifficulty?.(lvl.id);
                     }}
-                    className={`cursor-pointer rounded-xl border p-2.5 text-center transition ${
+                    className={`min-h-[54px] cursor-pointer rounded-xl border p-2.5 text-center transition ${
                       difficulty === lvl.id
                         ? 'border-emerald-300 bg-emerald-500/20 text-emerald-100'
                         : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
                     }`}
                   >
-                    <div className="text-lg">{lvl.icon}</div>
-                    <div className="mt-0.5 text-xs font-extrabold">{L(lvl.ar, lvl.en)}</div>
-                    <div className="text-[10px] text-slate-400">{L(lvl.subAr, lvl.subEn)}</div>
+                    <div className="text-base">{idx === 0 ? '🌱' : idx === 1 ? '🔬' : '🚀'}</div>
+                    <div className="mt-0.5 text-xs font-extrabold">{L(lvl.titleAr, lvl.titleEn)}</div>
+                    <div className="text-[10px] text-slate-300">{L(lvl.subtitleAr, lvl.subtitleEn)}</div>
                   </button>
                 ))}
               </div>
+            </div>
+
+            {/* Child Safety & Moderation Bracket ONLY */}
+            <div className="space-y-2 rounded-xl border border-slate-700/70 bg-slate-900/55 p-3">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <span className="text-xs font-bold text-slate-200">
+                  {L('فئة الأمان وحماية الخصوصية (لا تقيد مستواك العلمي)', 'Safety & Chat Guardrails (Independent of Skill)')}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {AGE_SAFETY_BRACKETS.map((b) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => {
+                      setAgeBracket(b.id);
+                      onSelectAgeBracket?.(b.id);
+                    }}
+                    className={`min-h-[40px] cursor-pointer rounded-lg border px-2 py-1.5 text-center text-[11px] font-bold transition ${
+                      ageBracket === b.id
+                        ? 'border-sky-300 bg-sky-500/20 text-sky-100'
+                        : 'border-slate-700 bg-slate-950/70 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    {L(b.badgeAr, b.badgeEn)}
+                  </button>
+                ))}
+              </div>
+              <p className="text-[10px] text-slate-400">
+                {L(
+                  AGE_SAFETY_BRACKETS.find((x) => x.id === ageBracket)?.descAr ?? '',
+                  AGE_SAFETY_BRACKETS.find((x) => x.id === ageBracket)?.descEn ?? '',
+                )}
+              </p>
             </div>
 
             <div className="flex justify-end pt-1">
@@ -208,9 +250,9 @@ export function OnboardingGuidedModal({
                 type="button"
                 data-testid="onboarding-next-1"
                 onClick={() => setStep(2)}
-                className="cursor-pointer rounded-xl bg-teal-400 px-5 py-2.5 text-xs font-black text-slate-950 transition hover:bg-teal-300"
+                className="min-h-[44px] cursor-pointer rounded-xl bg-teal-400 px-5 py-2.5 text-xs font-black text-slate-950 transition hover:bg-teal-300"
               >
-                {L('التالي: أسلوب لعبك والتحكم ➔', 'Next: Playstyle & Controls ➔')}
+                {L('التالي: أسلوب لعبك والتحكم ←', 'Next: Playstyle & Controls →')}
               </button>
             </div>
           </div>
@@ -252,11 +294,21 @@ export function OnboardingGuidedModal({
             </div>
 
             {/* Compact Controls & Smart Tutor Cue */}
-            <div className="grid grid-cols-2 gap-2 text-[11px]">
+            <div className="grid grid-cols-1 gap-2 text-[11px] sm:grid-cols-2">
               <div className="rounded-lg border border-slate-700/70 bg-slate-950/75 p-2.5">
-                <div className="font-extrabold text-teal-200">{L('التحكم السريع', 'Quick Controls')}</div>
+                <div className="font-extrabold text-teal-200">
+                  {isTouch ? L('التحكم باللمس', 'Touch Controls') : L('التحكم السريع', 'Quick Controls')}
+                </div>
                 <div className="mt-1 text-slate-300">
-                  {L('WASD / العصا · Space قفز · C مراوغة · Z تمويه ساتر', 'WASD / Stick · Space Jump · C Dodge · Z Cover')}
+                  {isTouch
+                    ? L(
+                        'مقبض اليسار للحركة · اسحب الشاشة للكاميرا · أزرار اليمين للقفز والجري والمراوغة',
+                        'Left stick to move · Drag screen to look · Right buttons to Jump, Run & Dodge',
+                      )
+                    : L(
+                        'WASD / العصا · Space قفز · C مراوغة · Z تمويه ساتر',
+                        'WASD / Stick · Space Jump · C Dodge · Z Cover',
+                      )}
                 </div>
               </div>
               <button
@@ -264,13 +316,18 @@ export function OnboardingGuidedModal({
                 onClick={() => {
                   setTestedSound(true);
                   speakText(
-                    L(
-                      'مرحبًا! اضغط B في أي وقت لاستدعاء المعلم الذكي رافق دون إجابات جاهزة.',
-                      'Press B anytime to summon Rafeq Smart Tutor for guided hints without spoilers.',
-                    ),
+                    isTouch
+                      ? L(
+                          'مرحبًا! اضغط زر المعلم الذكي رافق في أي وقت للحصول على تلميحات ذكية دون إجابات جاهزة.',
+                          'Tap Rafeq Smart Tutor anytime for guided hints without spoilers.',
+                        )
+                      : L(
+                          'مرحبًا! اضغط B في أي وقت لاستدعاء المعلم الذكي رافق دون إجابات جاهزة.',
+                          'Press B anytime to summon Rafeq Smart Tutor for guided hints without spoilers.',
+                        ),
                   );
                 }}
-                className={`cursor-pointer rounded-lg border p-2.5 text-start transition ${
+                className={`min-h-[48px] cursor-pointer rounded-lg border p-2.5 text-start transition ${
                   testedSound
                     ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100'
                     : 'border-sky-400/40 bg-sky-500/15 text-sky-100 hover:bg-sky-500/25'
@@ -278,7 +335,9 @@ export function OnboardingGuidedModal({
               >
                 <div className="font-extrabold">
                   {testedSound ? '✓ ' : '🔊 '}
-                  {L('جرّب المعلم الذكي [B]', 'Hear Rafeq Tutor [B]')}
+                  {isTouch
+                    ? L('جرّب المعلم الذكي رافق', 'Hear Rafeq Smart Tutor')
+                    : L('جرّب المعلم الذكي [B]', 'Hear Rafeq Tutor [B]')}
                 </div>
                 <div className="mt-1 text-[10px] opacity-85">
                   {L('انقر لسماع إرشاد صوتي فوري', 'Tap for instant voice cue')}
@@ -290,7 +349,7 @@ export function OnboardingGuidedModal({
               <button
                 type="button"
                 onClick={() => setStep(1)}
-                className="cursor-pointer text-xs text-slate-400 hover:text-white"
+                className="min-h-[40px] cursor-pointer px-2 text-xs text-slate-400 hover:text-white"
               >
                 {L('رجوع', 'Back')}
               </button>
@@ -298,9 +357,9 @@ export function OnboardingGuidedModal({
                 type="button"
                 data-testid="onboarding-next-2"
                 onClick={() => setStep(3)}
-                className="cursor-pointer rounded-xl bg-teal-400 px-5 py-2.5 text-xs font-black text-slate-950 transition hover:bg-teal-300"
+                className="min-h-[44px] cursor-pointer rounded-xl bg-teal-400 px-5 py-2.5 text-xs font-black text-slate-950 transition hover:bg-teal-300"
               >
-                {L('التالي: اختر وجهتك الأولى ➔', 'Next: Launch Destination ➔')}
+                {L('التالي: اختر وجهتك الأولى ←', 'Next: Launch Destination →')}
               </button>
             </div>
           </div>
@@ -310,8 +369,8 @@ export function OnboardingGuidedModal({
         {step === 3 && (
           <div className="mt-4 space-y-4">
             <div className="rounded-xl border border-amber-400/35 bg-gradient-to-r from-amber-500/15 to-teal-500/15 p-3.5 text-center">
-              <div className="text-sm font-black text-amber-200">
-                {L('جاهز للاستكشاف! (+50 XP و+30 قرش ترحيبي)', 'Ready to Explore! (+50 XP & +30 Coins)')}
+              <div className="text-sm font-black text-amber-200 font-mono-num">
+                {L('جاهز للاستكشاف! (+50 خبرة و+30 عملة ترحيبية)', 'Ready to Explore! (+50 XP & +30 Coins)')}
               </div>
               <p className="mt-1 text-[11px] text-slate-300">
                 {L(

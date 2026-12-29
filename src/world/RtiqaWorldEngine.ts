@@ -40,12 +40,13 @@ import {
   syncExplorerAppearance,
 } from './characterFactory';
 import {
+  disposeClonedSubtreeSafe,
   disposeGltfCaches,
   evictGltfCacheOverBudget,
   GltfAssetKey,
   instantiateStaticGltfProp,
 } from './gltfHydrator';
-import { computeLodTier } from './assetLodManager';
+import { computeAutoQualityTarget, computeLodTier, computePixelRatioBudget } from './assetLodManager';
 import { createProceduralTextureSet, ProceduralTextureSet } from './textures';
 import { createSkyDomeMaterial, createWaterShaderMaterial } from './shaders';
 import { RemotePlayerState, ServerSkyTrainState, ServerVehicleState } from '../core/onlineClient';
@@ -114,6 +115,10 @@ export interface EngineCallbacks {
 const _camTarget = new THREE.Vector3();
 const _camPos = new THREE.Vector3();
 const _lookAt = new THREE.Vector3();
+const _tmpPrevPos = new THREE.Vector3();
+const _tmpBeamStart = new THREE.Vector3();
+const _tmpBeamEnd = new THREE.Vector3();
+const _tmpBeamDir = new THREE.Vector3();
 const _tmpQuat = new THREE.Quaternion();
 const _upAxis = new THREE.Vector3(0, 1, 0);
 const _skyColor = new THREE.Color();
@@ -242,6 +247,14 @@ export class RtiqaWorldEngine {
   private readonly regionMidPropGroups = new Map<string, THREE.Group>();
   private lastRegionLodAt = -1;
   private lastBudgetSweepAt = -1;
+  private graphicsMode: GraphicsQuality = 'medium';
+  private autoQualityTier: 'low' | 'medium' | 'high' = 'medium';
+  private lastAutoQualityAt = 0;
+  private lastShadowSize = 0;
+  private lastLobbyVisApplied: boolean | null = null;
+  private orientationResizeTimer = 0;
+  private orientationRafId = 0;
+  private lastAmbientAudioAt = -10;
   private isClimbing = false;
   private companionDrone!: THREE.Group;
   private currentBuddySkin: BuddySkinId = 'orb-classic';
@@ -403,7 +416,7 @@ export class RtiqaWorldEngine {
     }
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.1;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
@@ -581,12 +594,17 @@ export class RtiqaWorldEngine {
     window.addEventListener('pointercancel', this.handlePointerUp);
     this.renderer.domElement.addEventListener('wheel', this.handleWheel, { passive: true });
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    window.addEventListener('orientationchange', this.handleOrientationChange);
+    window.addEventListener('pagehide', this.handlePageHide);
+    window.addEventListener('pageshow', this.handlePageShow);
 
     if (!this.isSoftwareGl && !this.isWebGlContextLost()) {
       this.renderer.compile(this.scene, this.camera);
     }
 
     this.loadTimeMs = Math.round(performance.now() - this.loadStartMs);
+    (window as unknown as { __rtiqaPerf?: () => Record<string, unknown> }).__rtiqaPerf = () =>
+      this.getPerfStats();
     this.snapLobbyCamera();
     this.clock.start();
     this.fpsSampleStart = performance.now();
@@ -594,16 +612,33 @@ export class RtiqaWorldEngine {
     this.tick();
   }
 
+  private computeLobbyCameraPose(): {
+    orbitDist: number;
+    camY: number;
+    lookY: number;
+    centerX: number;
+    centerZ: number;
+  } {
+    const viewH = this.container.clientHeight || window.innerHeight || 720;
+    const isPortrait = this.camera.aspect < 0.78;
+    const isCompactLandscape = !isPortrait && viewH <= 540;
+    return {
+      centerX: 0.1,
+      centerZ: 28.9,
+      orbitDist: isPortrait ? 6.35 : isCompactLandscape ? 5.55 : 5.2,
+      camY: isPortrait ? 1.66 : isCompactLandscape ? 1.72 : 1.88,
+      lookY: isPortrait ? 0.86 : isCompactLandscape ? 0.94 : 1.06,
+    };
+  }
+
   private snapLobbyCamera(): void {
-    const orbitDist = 6.2;
-    const centerX = 0.1;
-    const centerZ = 28.9;
+    const { orbitDist, camY, lookY, centerX, centerZ } = this.computeLobbyCameraPose();
     this.camera.position.set(
       centerX + Math.sin(this.lobbyYaw) * orbitDist,
-      2.02,
+      camY,
       centerZ + Math.cos(this.lobbyYaw) * orbitDist,
     );
-    this.camera.lookAt(centerX, 1.15, centerZ);
+    this.camera.lookAt(centerX, lookY, centerZ);
   }
 
   public snapCameraBehindPlayer(yaw = Math.PI): void {
@@ -636,38 +671,65 @@ export class RtiqaWorldEngine {
   }
 
   public applyGraphicsPreset(preset: GraphicsQuality): void {
+    this.graphicsMode = preset;
     if (this.isSoftwareGl) {
       this.renderer.setPixelRatio(1);
       this.renderer.shadowMap.enabled = false;
       return;
     }
-    if (preset === 'low') {
-      this.renderer.setPixelRatio(1);
+    if (preset === 'auto') {
+      this.autoQualityTier = 'medium';
+      this.applyQualityTierSettings(this.autoQualityTier);
+      return;
+    }
+    this.applyQualityTierSettings(preset);
+  }
+
+  private updateShadowMapSize(size: number): void {
+    if (this.lastShadowSize === size) return;
+    this.lastShadowSize = size;
+    if (this.sunLight.shadow.map) {
+      this.sunLight.shadow.map.dispose();
+      this.sunLight.shadow.map = null;
+    }
+    this.sunLight.shadow.mapSize.set(size, size);
+    this.sunLight.shadow.needsUpdate = true;
+  }
+
+  private applyQualityTierSettings(tier: 'low' | 'medium' | 'high' | 'ultra'): void {
+    if (this.isSoftwareGl) return;
+    const dpr = window.devicePixelRatio || 1;
+    if (tier === 'low') {
+      this.renderer.setPixelRatio(computePixelRatioBudget(dpr, false, 'low'));
       this.renderer.shadowMap.enabled = false;
       this.baseFogDensity = 0.0076;
       if (this.cloudsGroup) this.cloudsGroup.visible = false;
       if (this.waterShaderMat) this.waterShaderMat.uniforms.uWaveScale.value = 0.25;
-    } else if (preset === 'medium') {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.35));
+      if (this.ambientMotes) this.ambientMotes.visible = false;
+    } else if (tier === 'medium') {
+      this.renderer.setPixelRatio(computePixelRatioBudget(dpr, false, 'medium'));
       this.renderer.shadowMap.enabled = true;
-      this.sunLight.shadow.mapSize.set(1024, 1024);
+      this.updateShadowMapSize(1024);
       this.baseFogDensity = 0.0052;
       if (this.cloudsGroup) this.cloudsGroup.visible = true;
       if (this.waterShaderMat) this.waterShaderMat.uniforms.uWaveScale.value = 0.75;
-    } else if (preset === 'high') {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+      if (this.ambientMotes) this.ambientMotes.visible = true;
+    } else if (tier === 'high') {
+      this.renderer.setPixelRatio(computePixelRatioBudget(dpr, false, 'high'));
       this.renderer.shadowMap.enabled = true;
-      this.sunLight.shadow.mapSize.set(2048, 2048);
+      this.updateShadowMapSize(2048);
       this.baseFogDensity = 0.0038;
       if (this.cloudsGroup) this.cloudsGroup.visible = true;
       if (this.waterShaderMat) this.waterShaderMat.uniforms.uWaveScale.value = 1.1;
+      if (this.ambientMotes) this.ambientMotes.visible = true;
     } else {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.25));
+      this.renderer.setPixelRatio(Math.min(Math.max(1, dpr), 2.25));
       this.renderer.shadowMap.enabled = true;
-      this.sunLight.shadow.mapSize.set(2048, 2048);
+      this.updateShadowMapSize(2048);
       this.baseFogDensity = 0.0031;
       if (this.cloudsGroup) this.cloudsGroup.visible = true;
       if (this.waterShaderMat) this.waterShaderMat.uniforms.uWaveScale.value = 1.35;
+      if (this.ambientMotes) this.ambientMotes.visible = true;
     }
   }
 
@@ -1201,13 +1263,13 @@ export class RtiqaWorldEngine {
       if (this.offshoreGroup) this.offshoreGroup.visible = true;
     } else {
       this.outerGroundMat.map = this.textures.grassMap;
-      this.outerGroundMat.color.setHex(0xc4d9be);
-      this.outerGroundMat.roughness = 0.94;
+      this.outerGroundMat.color.setHex(0xd4e8ce);
+      this.outerGroundMat.roughness = 0.92;
       this.cityLawnMat.map = this.textures.grassMap;
-      this.cityLawnMat.color.setHex(0xd2e4cc);
+      this.cityLawnMat.color.setHex(0xdff0d8);
       this.waterShaderMat.uniforms.uShallowColor.value.setHex(0x2db2d2);
       this.waterShaderMat.uniforms.uDeepColor.value.setHex(0x0d5278);
-      this.bankMat.color.setHex(0xb8c0ba);
+      this.bankMat.color.setHex(0xc2cac3);
       this.pierGroup.visible = false;
       if (this.offshoreGroup) this.offshoreGroup.visible = true;
     }
@@ -1314,14 +1376,18 @@ export class RtiqaWorldEngine {
   }
 
   public rebuildMatchEntities(): void {
+    const sharedTex = new Set<THREE.Texture>([this.textures.contactShadow]);
     for (const rig of this.explorerRigs.values()) {
       this.scene.remove(rig.root);
+      disposeClonedSubtreeSafe(rig.root, sharedTex);
     }
     this.explorerRigs.clear();
     for (const mesh of this.lootMeshes.values()) {
       this.scene.remove(mesh);
+      disposeClonedSubtreeSafe(mesh, sharedTex);
     }
     this.lootMeshes.clear();
+    this.lastLobbyVisApplied = null;
     this.activeVehicleId = null;
     for (const v of this.vehicles) v.occupied = false;
     const p = this.match.getPlayer();
@@ -1331,6 +1397,7 @@ export class RtiqaWorldEngine {
     this.applyWorldSeed(this.match.worldSeed);
     this.syncExplorers();
     this.syncLoot();
+    this.syncLobbySceneVisibility(this.match.phase === 'lobby');
     if (this.match.phase === 'lobby') {
       this.snapLobbyCamera();
     }
@@ -1401,13 +1468,14 @@ export class RtiqaWorldEngine {
   }
 
   private buildLightsAndSky(): void {
-    this.hemiLight = new THREE.HemisphereLight(0x88c8ec, 0x3b5240, 0.62);
+    this.hemiLight = new THREE.HemisphereLight(0x7cc4ed, 0x364d38, 0.68);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffebc2, 2.15);
+    this.sunLight = new THREE.DirectionalLight(0xffe6b3, 2.28);
     this.sunLight.position.set(60, 80, 45);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.radius = 2.5;
     this.sunLight.shadow.camera.near = 5;
     this.sunLight.shadow.camera.far = 260;
     const d = 62;
@@ -1415,11 +1483,11 @@ export class RtiqaWorldEngine {
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0005;
-    this.sunLight.shadow.normalBias = 0.03;
+    this.sunLight.shadow.bias = -0.00045;
+    this.sunLight.shadow.normalBias = 0.025;
     this.scene.add(this.sunLight);
 
-    this.rimLight = new THREE.DirectionalLight(0x9ad1f5, 0.55);
+    this.rimLight = new THREE.DirectionalLight(0x9bd7fa, 0.62);
     this.rimLight.position.set(-60, 40, -70);
     this.scene.add(this.rimLight);
 
@@ -2364,7 +2432,75 @@ export class RtiqaWorldEngine {
         g.add(lantern);
       }
 
-      // Second-story villa suite + pitched terracotta roof + front balcony facing North plaza
+      // Grounded stone porch plinth, corner pilasters & flagstone walkway
+      const stoneTrimMat = new THREE.MeshStandardMaterial({
+        color: 0xc2b8a3,
+        map: this.textures.stoneMap,
+        bumpMap: this.textures.stoneBump,
+        bumpScale: 0.05,
+        roughness: 0.86,
+      });
+      const darkTrimMat = new THREE.MeshStandardMaterial({ color: 0x2c3b45, roughness: 0.48, metalness: 0.35 });
+      const plinth = new THREE.Mesh(
+        new THREE.BoxGeometry(b.halfW * 2 + 0.36, 0.42, b.halfD * 2 + 0.36),
+        stoneTrimMat,
+      );
+      plinth.position.set(0, 0.21, 0);
+      plinth.receiveShadow = true;
+      g.add(plinth);
+      for (const px of [-b.halfW - 0.04, b.halfW + 0.04]) {
+        for (const pz of [-b.halfD - 0.04, b.halfD + 0.04]) {
+          const pilaster = new THREE.Mesh(new THREE.BoxGeometry(0.56, h + 0.1, 0.56), stoneTrimMat);
+          pilaster.position.set(px, h / 2, pz);
+          pilaster.castShadow = true;
+          pilaster.receiveShadow = true;
+          g.add(pilaster);
+        }
+      }
+      // Front threshold porch step + flagstone garden walkway pavers
+      const porchStep = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.2, 1.5), stoneTrimMat);
+      porchStep.position.set(0, 0.08, -b.halfD - 0.72);
+      porchStep.receiveShadow = true;
+      g.add(porchStep);
+      for (let pi = 0; pi < 5; pi++) {
+        const paver = new THREE.Mesh(
+          new THREE.BoxGeometry(2.3 - (pi % 2) * 0.2, 0.08, 0.92),
+          stoneTrimMat,
+        );
+        paver.position.set((pi % 2 === 0 ? -0.1 : 0.12), 0.035, -b.halfD - 2.05 - pi * 1.25);
+        paver.rotation.y = (pi % 3 - 1) * 0.04;
+        paver.receiveShadow = true;
+        g.add(paver);
+      }
+      // Flanking terracotta entrance planters with layered ornamental shrubs
+      const potMat = new THREE.MeshStandardMaterial({ color: 0xb45c3c, roughness: 0.78 });
+      const shrubLeafMat = new THREE.MeshStandardMaterial({ color: 0x2d6e3f, roughness: 0.85 });
+      const flowerAccentMat = new THREE.MeshStandardMaterial({ color: 0xfde047, roughness: 0.65 });
+      for (const sx of [-3.1, 3.1]) {
+        const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.34, 0.62, 10), potMat);
+        pot.position.set(sx, 0.31, -b.halfD - 0.88);
+        pot.castShadow = true;
+        pot.receiveShadow = true;
+        const bushBase = new THREE.Mesh(new THREE.DodecahedronGeometry(0.48, 1), shrubLeafMat);
+        bushBase.position.set(sx, 0.88, -b.halfD - 0.88);
+        bushBase.scale.set(1.08, 1.15, 1.08);
+        bushBase.castShadow = true;
+        const bushTop = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 1), shrubLeafMat);
+        bushTop.position.set(sx + (sx > 0 ? -0.14 : 0.14), 1.28, -b.halfD - 0.84);
+        const bloom = new THREE.Mesh(new THREE.DodecahedronGeometry(0.11, 0), flowerAccentMat);
+        bloom.position.set(sx + 0.18, 1.06, -b.halfD - 1.18);
+        g.add(pot, bushBase, bushTop, bloom);
+      }
+
+      // Second-story villa suite + cornice molding + pitched terracotta roof + front balcony facing North plaza
+      const cornice = new THREE.Mesh(
+        new THREE.BoxGeometry(b.halfW * 2 + 0.72, 0.28, b.halfD * 2 + 0.72),
+        stoneTrimMat,
+      );
+      cornice.position.set(0, h + 0.02, 0);
+      cornice.castShadow = true;
+      g.add(cornice);
+
       const upperBody = new THREE.Mesh(
         new THREE.BoxGeometry(b.halfW * 1.48, 3.3, b.halfD * 1.28),
         wallMat,
@@ -2388,7 +2524,7 @@ export class RtiqaWorldEngine {
       upperRoof.castShadow = true;
       g.add(upperRoof);
 
-      // Front balcony slab + glass balustrade + upper arched window
+      // Front balcony slab + glass balustrade + framed upper window with mullions & sill
       const balcony = new THREE.Mesh(new THREE.BoxGeometry(6.4, 0.22, 2.0), floorMat);
       balcony.position.set(0, h + 0.14, -b.halfD + 1.2);
       g.add(balcony);
@@ -2403,10 +2539,22 @@ export class RtiqaWorldEngine {
         }),
       );
       railGlass.position.set(0, h + 0.72, -b.halfD + 0.28);
-      g.add(railGlass);
+      const railTop = new THREE.Mesh(new THREE.BoxGeometry(6.3, 0.1, 0.16), darkTrimMat);
+      railTop.position.set(0, h + 1.22, -b.halfD + 0.28);
+      g.add(railGlass, railTop);
+
+      const upperWinZ = 0.7 - b.halfD * 0.64 - 0.05;
+      const upperWinFrame = new THREE.Mesh(new THREE.BoxGeometry(3.16, 2.16, 0.18), darkTrimMat);
+      upperWinFrame.position.set(0, h + 1.55, upperWinZ + 0.02);
       const upperWin = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.85, 0.12), homeGlassMat);
-      upperWin.position.set(0, h + 1.55, 0.7 - b.halfD * 0.64 - 0.05);
-      g.add(upperWin);
+      upperWin.position.set(0, h + 1.55, upperWinZ - 0.03);
+      const upperMullionH = new THREE.Mesh(new THREE.BoxGeometry(2.84, 0.09, 0.16), new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.42 }));
+      upperMullionH.position.set(0, h + 1.55, upperWinZ - 0.05);
+      const upperMullionV = new THREE.Mesh(new THREE.BoxGeometry(0.09, 1.88, 0.16), new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.42 }));
+      upperMullionV.position.set(0, h + 1.55, upperWinZ - 0.05);
+      const upperSill = new THREE.Mesh(new THREE.BoxGeometry(3.38, 0.16, 0.4), stoneTrimMat);
+      upperSill.position.set(0, h + 0.46, upperWinZ - 0.12);
+      g.add(upperWinFrame, upperWin, upperMullionH, upperMullionV, upperSill);
     } else if (b.kind === 'academy') {
       // Classroom Interior: Front Digital Chalkboard, Teacher Lectern & 4 Student Desks
       const boardFrame = new THREE.Mesh(
@@ -2721,6 +2869,25 @@ export class RtiqaWorldEngine {
         }
       }
 
+      // Chalk tray, teacher podium & demo beaker stand completing the classroom
+      const chalkTray = new THREE.Mesh(
+        new THREE.BoxGeometry(5.2, 0.1, 0.26),
+        new THREE.MeshStandardMaterial({ color: 0x7c4a26, map: this.textures.woodMap, roughness: 0.6 }),
+      );
+      chalkTray.position.set(0, 1.48, -b.halfD + t + 0.34);
+      const podium = new THREE.Mesh(
+        new THREE.BoxGeometry(1.15, 1.05, 0.68),
+        studentWood,
+      );
+      podium.position.set(-3.1, 0.525, -b.halfD + t + 1.85);
+      podium.castShadow = true;
+      const beakerGlass = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.14, 0.14, 0.32, 12),
+        new THREE.MeshPhysicalMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.72, roughness: 0.1 }),
+      );
+      beakerGlass.position.set(-2.95, 1.22, -b.halfD + t + 1.85);
+      g.add(chalkTray, podium, beakerGlass);
+
       // Academy Outdoor Sports Court (East courtyard, clear of avenues & river)
       this.scene.add(buildAcademySportsCourt(this.textures));
     } else if (b.kind === 'energy') {
@@ -2847,6 +3014,71 @@ export class RtiqaWorldEngine {
       const prism = new THREE.Mesh(new THREE.OctahedronGeometry(0.62, 0), vaultCoreMat);
       prism.position.set(0, 1.85, 0);
       g.add(ped, lockRing, prism);
+    } else if (b.kind === 'cave') {
+      // Mountain Crystal Geology Cave: glowing quartz spires, granite strata boulders & hanging stalactites
+      const graniteMat = new THREE.MeshStandardMaterial({
+        color: 0x475569,
+        map: this.textures.stoneMap,
+        bumpMap: this.textures.stoneBump,
+        bumpScale: 0.06,
+        roughness: 0.92,
+      });
+      const quartzMat = new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.88,
+        roughness: 0.16,
+        metalness: 0.25,
+      });
+      const amethystMat = new THREE.MeshStandardMaterial({
+        color: 0xc084fc,
+        emissive: 0x9333ea,
+        emissiveIntensity: 0.78,
+        roughness: 0.18,
+      });
+      const crystalGeo = new THREE.ConeGeometry(0.45, 2.25, 6);
+      const stalactiteGeo = new THREE.ConeGeometry(0.28, 1.25, 6);
+      const boulderGeo = new THREE.DodecahedronGeometry(0.82, 0);
+
+      for (const [cx, cy, cz, rx, rz, scale, isAmethyst] of [
+        [-3.8, 1.1, -2.5, 0.18, -0.22, 1.0, false],
+        [-3.2, 0.85, -2.1, -0.15, 0.25, 0.75, true],
+        [3.6, 1.15, -2.6, -0.12, 0.18, 1.1, true],
+        [4.1, 0.82, -2.0, 0.2, -0.14, 0.72, false],
+        [0, 1.3, -3.6, 0.05, 0.06, 1.25, false],
+      ] as [number, number, number, number, number, number, boolean][]) {
+        const spire = new THREE.Mesh(crystalGeo, isAmethyst ? amethystMat : quartzMat);
+        spire.position.set(cx, cy, cz);
+        spire.rotation.set(rx, 0.4, rz);
+        spire.scale.setScalar(scale);
+        g.add(spire);
+      }
+
+      for (const [bx, bz, sc] of [
+        [-4.5, 2.1, 1.05],
+        [4.4, 1.9, 0.92],
+        [-2.2, -3.7, 0.85],
+        [2.4, -3.5, 0.95],
+      ] as [number, number, number][]) {
+        const boulder = new THREE.Mesh(boulderGeo, graniteMat);
+        boulder.position.set(bx, 0.55 * sc, bz);
+        boulder.scale.setScalar(sc);
+        boulder.castShadow = true;
+        g.add(boulder);
+      }
+
+      for (const [sx, sz] of [
+        [-3.2, -1.8],
+        [0, -2.6],
+        [3.0, -1.4],
+        [-1.8, 1.4],
+        [2.1, 1.5],
+      ] as [number, number][]) {
+        const stalactite = new THREE.Mesh(stalactiteGeo, graniteMat);
+        stalactite.position.set(sx, h - 0.65, sz);
+        stalactite.rotation.x = Math.PI;
+        g.add(stalactite);
+      }
     }
 
     // 2-Story Walkable Mezzanine Balcony & Stepped Staircase for multi-story buildings
@@ -3345,6 +3577,35 @@ export class RtiqaWorldEngine {
       group.add(stPlat);
     }
 
+    // South Village Stone Learning Gazebo near (-64, 75)
+    const gazeboGroup = new THREE.Group();
+    gazeboGroup.position.set(-64, 0, 75);
+    const gzPlinth = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 4.1, 0.34, 8), sabaeanStoneMat);
+    gzPlinth.position.y = 0.17;
+    gzPlinth.receiveShadow = true;
+    gazeboGroup.add(gzPlinth);
+    for (const [px, pz] of [
+      [-2.1, -2.1],
+      [2.1, -2.1],
+      [-2.1, 2.1],
+      [2.1, 2.1],
+    ] as [number, number][]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 2.8, 10), palmTrunkMat);
+      post.position.set(px, 1.55, pz);
+      post.castShadow = true;
+      gazeboGroup.add(post);
+    }
+    const gzRoof = new THREE.Mesh(new THREE.ConeGeometry(4.2, 1.65, 8), bronzeMat);
+    gzRoof.position.y = 3.75;
+    gzRoof.castShadow = true;
+    const gzLantern = new THREE.Mesh(
+      new THREE.SphereGeometry(0.28, 10, 8),
+      new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xf59e0b, emissiveIntensity: 1.1 }),
+    );
+    gzLantern.position.y = 2.82;
+    gazeboGroup.add(gzRoof, gzLantern);
+    group.add(gazeboGroup);
+
     // Region Arch Portals with LOD streaming control (regionMidPropGroups)
     const archConfigs: { regionId: string; x: number; z: number; rotY: number; hex: number }[] = [
       { regionId: 'region-languages-culture', x: -78, z: -21, rotY: Math.PI / 2, hex: 0xec4899 },
@@ -3432,15 +3693,23 @@ export class RtiqaWorldEngine {
       const npcModelKey =
         def.role === 'archaeologist'
           ? 'explorer_adventurer'
-          : def.role === 'scholar' || def.id.includes('clinic')
+          : def.role === 'scholar' || def.role === 'citizen' || def.id.includes('clinic') || def.id.includes('yara')
             ? 'explorer_scholar_f'
             : 'explorer_casual';
+      const npcHeadwear =
+        def.id.includes('yara')
+          ? 'hijab'
+          : def.id.includes('amira')
+            ? 'straw-hat'
+            : def.role === 'archaeologist'
+              ? 'keffiyeh'
+              : 'none';
       hydrateExplorerRigGltf(rig, npcModelKey, {
         skinColor: '#c98a60',
         hairColor: def.role === 'archaeologist' ? '#463222' : '#252a30',
         jacketColor: def.colorHex,
         pantsColor: '#1e293b',
-        headwear: 'none',
+        headwear: npcHeadwear,
         eyewear: 'none',
       });
     }
@@ -4272,7 +4541,16 @@ export class RtiqaWorldEngine {
     this.dodgeTimer = 0.34;
     this.dodgeCooldown = 1.35;
     this.cameraTrauma = Math.min(0.45, this.cameraTrauma + 0.16);
+    soundEngine.playDodgeWhoosh();
     this.spawnBurstParticles(p.x, this.playerY + 0.85, p.z, 0x2dd4bf, 14, 4.8);
+    this.spawnBurstParticles(
+      p.x - this.dodgeDirX * 0.55,
+      this.playerY + 0.65,
+      p.z - this.dodgeDirZ * 0.55,
+      0x38bdf8,
+      10,
+      3.6,
+    );
     return true;
   }
 
@@ -4302,16 +4580,18 @@ export class RtiqaWorldEngine {
       [-64, 18], [64, 18], [-44, -60], [44, -60],
     ];
     const offsets: [number, number, number, number][] = [
-      [0, 3.3, 0, 1.48],
-      [0.82, 2.95, 0.42, 1.02],
-      [-0.75, 3.05, -0.35, 1.08],
-      [0.15, 4.15, -0.25, 1.04],
-      [-0.35, 2.85, 0.72, 0.88],
+      [0, 3.35, 0, 1.46],
+      [0.86, 2.95, 0.44, 1.06],
+      [-0.78, 3.05, -0.38, 1.1],
+      [0.18, 4.2, -0.22, 1.06],
+      [-0.38, 2.82, 0.78, 0.92],
+      [0.42, 3.65, -0.68, 0.94],
+      [-0.62, 3.78, 0.42, 0.88],
     ];
-    const paletteHex = [0x2f6838, 0x3e7d44, 0x52944c, 0x45753d];
+    const paletteHex = [0x2a6134, 0x38783f, 0x4c9149, 0x43743b, 0x5ea352];
 
-    // InstancedMesh trees: 28 trunks + 140 crown clusters -> ONLY 2 draw calls instead of 168!
-    const trunkInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.18, 0.36, 2.8, 10), trunkMat, treePositions.length);
+    // InstancedMesh trees: 28 trunks + 196 layered crown puffs -> ONLY 2 draw calls!
+    const trunkInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.38, 2.85, 10), trunkMat, treePositions.length);
     trunkInst.castShadow = true;
     const crownInst = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1.0, 1), foliageMat, treePositions.length * offsets.length);
     crownInst.castShadow = true;
@@ -4331,10 +4611,13 @@ export class RtiqaWorldEngine {
       offsets.forEach(([ox, oy, oz, rad], idx) => {
         dummy.position.set(x + ox * s, oy * s, z + oz * s);
         dummy.rotation.set(0, (i + idx) * 0.9, 0);
-        dummy.scale.set(rad * s * 1.12, rad * s * 0.86, rad * s * 1.08);
+        dummy.scale.set(rad * s * 1.14, rad * s * 0.82, rad * s * 1.08);
         dummy.updateMatrix();
         crownInst.setMatrixAt(ci, dummy.matrix);
+        // Sunlit crown tops slightly warmer/lighter than lower shaded puffs
         c.setHex(paletteHex[(i + idx) % paletteHex.length]);
+        if (oy > 3.6) c.offsetHSL(0.015, 0.04, 0.06);
+        else if (oy < 3.0) c.offsetHSL(0, -0.02, -0.05);
         crownInst.setColorAt(ci, c);
         ci += 1;
       });
@@ -4345,6 +4628,85 @@ export class RtiqaWorldEngine {
     trunkInst.computeBoundingSphere();
     crownInst.computeBoundingSphere();
     this.scene.add(trunkInst, crownInst);
+
+    // Instanced meadow grass tufts & subtle wildflowers (2 draw calls total for lush grounded lawns!)
+    const tuftSpots: [number, number, number][] = [];
+    const flowerSpots: [number, number, number][] = [];
+    let floraSeed = 9187;
+    const fRand = () => {
+      floraSeed = (floraSeed * 16807) % 2147483647;
+      return (floraSeed - 1) / 2147483646;
+    };
+    const isClearLawn = (fx: number, fz: number): boolean => {
+      if (Math.abs(fz - RIVER_Z_CENTER) < RIVER_HALF_WIDTH + 3.2) return false;
+      // Keep roads clean
+      if (Math.abs(fz - 27.5) < 5.8 || Math.abs(fz + 22.5) < 5.8) return false;
+      if (Math.abs(fx) < 8.5 && Math.abs(fz) < 92) return false;
+      if (Math.abs(Math.abs(fx) - 84) < 5.5) return false;
+      // Keep Home walkway & building footprints clear
+      if (fx > -44 && fx < -28 && fz > 38 && fz < 64) return false;
+      return true;
+    };
+    for (let attempt = 0; attempt < 1100 && tuftSpots.length < 380; attempt++) {
+      // Cluster heavily near the residential neighborhood & city parks first
+      const nearHome = attempt < 360;
+      const fx = nearHome ? -62 + fRand() * 52 : -92 + fRand() * 184;
+      const fz = nearHome ? 32 + fRand() * 44 : -78 + fRand() * 156;
+      if (!isClearLawn(fx, fz)) continue;
+      const sc = 0.65 + fRand() * 0.68;
+      tuftSpots.push([fx, fz, sc]);
+      if (tuftSpots.length % 4 === 0 && flowerSpots.length < 110) {
+        flowerSpots.push([fx + (fRand() - 0.5) * 0.45, fz + (fRand() - 0.5) * 0.45, 0.75 + fRand() * 0.55]);
+      }
+    }
+    if (tuftSpots.length > 0) {
+      const bladesPerTuft = 3;
+      const tuftGeo = new THREE.ConeGeometry(0.036, 0.28, 3);
+      tuftGeo.translate(0, 0.13, 0);
+      const tuftMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94 });
+      const tuftInst = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftSpots.length * bladesPerTuft);
+      const tuftPalette = [0x3d7d38, 0x4b8f41, 0x5c9b45, 0x356b34];
+      let bIdx = 0;
+      tuftSpots.forEach(([tx, tz, ts], i) => {
+        const baseYaw = fRand() * Math.PI * 2;
+        for (let b = 0; b < bladesPerTuft; b++) {
+          const ang = baseYaw + (b * Math.PI * 2) / bladesPerTuft + (fRand() - 0.5) * 0.35;
+          const offR = 0.035 + fRand() * 0.05;
+          const tilt = 0.22 + fRand() * 0.26;
+          dummy.position.set(tx + Math.cos(ang) * offR, -0.02, tz + Math.sin(ang) * offR);
+          dummy.rotation.set(Math.sin(ang) * tilt, ang, -Math.cos(ang) * tilt);
+          dummy.scale.set(ts * (0.85 + fRand() * 0.3), ts * (0.65 + fRand() * 0.55), ts * 0.6);
+          dummy.updateMatrix();
+          tuftInst.setMatrixAt(bIdx, dummy.matrix);
+          c.setHex(tuftPalette[(i + b) % tuftPalette.length]);
+          tuftInst.setColorAt(bIdx, c);
+          bIdx++;
+        }
+      });
+      tuftInst.instanceMatrix.needsUpdate = true;
+      if (tuftInst.instanceColor) tuftInst.instanceColor.needsUpdate = true;
+      tuftInst.computeBoundingSphere();
+      this.scene.add(tuftInst);
+    }
+    if (flowerSpots.length > 0) {
+      const flGeo = new THREE.DodecahedronGeometry(0.068, 0);
+      const flMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78 });
+      const flInst = new THREE.InstancedMesh(flGeo, flMat, flowerSpots.length);
+      const flPalette = [0xfef08a, 0xf8fafc, 0xfda4af, 0xfbbf24, 0x93c5fd];
+      flowerSpots.forEach(([tx, tz, ts], i) => {
+        dummy.position.set(tx, 0.085 * ts, tz);
+        dummy.rotation.set(0, fRand() * Math.PI * 2, 0);
+        dummy.scale.set(ts * 1.1, ts * 0.72, ts * 1.1);
+        dummy.updateMatrix();
+        flInst.setMatrixAt(i, dummy.matrix);
+        c.setHex(flPalette[i % flPalette.length]);
+        flInst.setColorAt(i, c);
+      });
+      flInst.instanceMatrix.needsUpdate = true;
+      if (flInst.instanceColor) flInst.instanceColor.needsUpdate = true;
+      flInst.computeBoundingSphere();
+      this.scene.add(flInst);
+    }
 
     // InstancedMesh streetlamps -> 2 draw calls across both inner & outer boulevards!
     const lampSpots: [number, number][] = [];
@@ -4509,10 +4871,12 @@ export class RtiqaWorldEngine {
         emissive: 0xfff3c4,
         emissiveIntensity: 0.35,
       });
-      const paintMat = new THREE.MeshStandardMaterial({
+      const paintMat = new THREE.MeshPhysicalMaterial({
         color: p.color,
-        roughness: 0.22,
-        metalness: 0.6,
+        roughness: 0.24,
+        metalness: 0.62,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.14,
       });
       if (p.kind !== 'school-bus') {
         this.vehiclePaintMats.push(paintMat);
@@ -5242,6 +5606,11 @@ export class RtiqaWorldEngine {
   }
 
   public syncLoot(): void {
+    const isLobby = this.match.phase === 'lobby';
+    if (isLobby) {
+      for (const obj of this.lootMeshes.values()) obj.visible = false;
+      return;
+    }
     const camX = this.camera.position.x;
     const camZ = this.camera.position.z;
     for (const l of this.match.loot) {
@@ -5268,6 +5637,29 @@ export class RtiqaWorldEngine {
     }
   }
 
+  private syncLobbySceneVisibility(isLobby: boolean): void {
+    if (this.lastLobbyVisApplied === isLobby) return;
+    this.lastLobbyVisApplied = isLobby;
+    const showWorldGameplay = !isLobby;
+    this.remoteGroup.visible = showWorldGameplay;
+    for (const g of this.incidentBeacons.values()) g.visible = showWorldGameplay;
+    for (const g of this.mysteryMeshes.values()) g.visible = showWorldGameplay;
+    for (const g of this.relicMeshes.values()) g.visible = showWorldGameplay;
+    for (const st of this.labStations) st.group.visible = showWorldGameplay;
+    for (const rig of this.physicsRigs.values()) rig.group.visible = showWorldGameplay;
+    for (const ring of this.recallRings) ring.visible = showWorldGameplay;
+    for (const b of this.districtBeacons) {
+      b.crystal.visible = showWorldGameplay;
+      b.ring.visible = showWorldGameplay;
+    }
+    if (!showWorldGameplay) {
+      for (const obj of this.lootMeshes.values()) obj.visible = false;
+      for (const c of this.citizens) c.rig.root.visible = false;
+      for (const n of this.npcRigs.values()) n.rig.root.visible = false;
+      if (this.npcBubbleSprite) this.npcBubbleSprite.visible = false;
+    }
+  }
+
   private syncCombatFx(): void {
     while (this.fxGroup.children.length > 0) {
       const ch = this.fxGroup.children[0] as THREE.Mesh;
@@ -5278,12 +5670,12 @@ export class RtiqaWorldEngine {
       this.fxGroup.remove(ch);
     }
 
-    // Active scientific Logic Beams (pooled unit cylinder geometry)
+    // Active scientific Logic Beams (pooled unit cylinder geometry & scratch vectors)
     for (const b of this.match.activeBeams) {
-      const start = new THREE.Vector3(b.fromX, b.fromY, b.fromZ);
-      const end = new THREE.Vector3(b.toX, b.toY, b.toZ);
-      const dir = end.clone().sub(start);
-      const len = Math.max(0.2, dir.length());
+      _tmpBeamStart.set(b.fromX, b.fromY, b.fromZ);
+      _tmpBeamEnd.set(b.toX, b.toY, b.toZ);
+      _tmpBeamDir.subVectors(_tmpBeamEnd, _tmpBeamStart);
+      const len = Math.max(0.2, _tmpBeamDir.length());
       const mat = new THREE.MeshBasicMaterial({
         color: b.color,
         transparent: true,
@@ -5291,8 +5683,8 @@ export class RtiqaWorldEngine {
       });
       const mesh = new THREE.Mesh(this.fxBeamGeo, mat);
       mesh.scale.set(1, len, 1);
-      mesh.position.copy(start).addScaledVector(dir, 0.5);
-      mesh.quaternion.setFromUnitVectors(_upAxis, dir.normalize());
+      mesh.position.copy(_tmpBeamStart).addScaledVector(_tmpBeamDir, 0.5);
+      mesh.quaternion.setFromUnitVectors(_upAxis, _tmpBeamDir.normalize());
       this.fxGroup.add(mesh);
     }
 
@@ -5441,9 +5833,9 @@ export class RtiqaWorldEngine {
     fog.color.copy(_skyColor);
 
     const rainDim = this.match.weather === 'rain' ? 0.78 : 1.0;
-    this.sunLight.intensity = (0.34 + dayFactor * 1.92) * rainDim;
-    this.hemiLight.intensity = 0.36 + dayFactor * 0.36;
-    this.rimLight.intensity = 0.42 + (1 - dayFactor) * 0.48;
+    this.sunLight.intensity = (0.4 + dayFactor * 2.02) * rainDim;
+    this.hemiLight.intensity = 0.42 + dayFactor * 0.42;
+    this.rimLight.intensity = 0.46 + (1 - dayFactor) * 0.48;
 
     const nightGlow = THREE.MathUtils.clamp(1 - dayFactor * 1.25, 0, 1);
     for (const m of this.buildingWindowMats) m.emissiveIntensity = nightGlow * 1.05;
@@ -5524,6 +5916,11 @@ export class RtiqaWorldEngine {
           v.group.rotation.y = v.heading;
           if (v.path.kind === 'bike') {
             v.group.rotation.z = THREE.MathUtils.lerp(v.group.rotation.z, steer * drive * 0.24, Math.min(1, dt * 8));
+            v.group.rotation.x = THREE.MathUtils.lerp(v.group.rotation.x, -drive * 0.04, Math.min(1, dt * 7));
+          } else {
+            // Subtle realistic chassis pitch on acceleration/braking & body roll on turns
+            v.group.rotation.x = THREE.MathUtils.lerp(v.group.rotation.x, -drive * 0.032, Math.min(1, dt * 6));
+            v.group.rotation.z = THREE.MathUtils.lerp(v.group.rotation.z, steer * drive * 0.055, Math.min(1, dt * 6));
           }
           if (input.sprint && moved > 0.04 && Math.random() < 0.35) {
             this.spawnBurstParticles(v.x - Math.sin(v.heading) * 1.4, 0.35, v.z - Math.cos(v.heading) * 1.4, 0x38bdf8, 2, 1.7);
@@ -5641,13 +6038,57 @@ export class RtiqaWorldEngine {
       this.lastRegionLodAt = this.elapsed;
       const pLod = this.match.getPlayer();
       if (pLod) {
-        const lodStates = evaluateRegionStreaming(pLod.x, pLod.z, { highRadius: 72, mediumRadius: 155 });
+        const effectiveTier =
+          this.isSoftwareGl
+            ? 'low'
+            : this.graphicsMode === 'auto'
+              ? this.autoQualityTier
+              : this.graphicsMode;
+        const streamingRadii =
+          effectiveTier === 'low'
+            ? { highRadius: 54, mediumRadius: 118 }
+            : effectiveTier === 'medium'
+              ? { highRadius: 72, mediumRadius: 155 }
+              : { highRadius: 88, mediumRadius: 175 };
+        const lodStates = evaluateRegionStreaming(pLod.x, pLod.z, streamingRadii);
         for (const st of lodStates) {
           const grp = this.regionMidPropGroups.get(st.region.id);
           if (grp) grp.visible = st.showMidProps;
         }
         // Keep active region query exercised
         void findActiveRegionAt(pLod.x, pLod.z);
+
+        // Gentle procedural ambient soundscape based on player biome / indoor state
+        if (
+          this.match.phase !== 'lobby' &&
+          !this.pageHidden &&
+          this.elapsed - this.lastAmbientAudioAt >= 5.2
+        ) {
+          this.lastAmbientAudioAt = this.elapsed;
+          const insideBuilding =
+            this.playerY < 4.8
+              ? CITY_BUILDINGS.find(
+                  (b) =>
+                    b.enterable &&
+                    Math.abs(pLod.x - b.x) < b.halfW + 0.3 &&
+                    Math.abs(pLod.z - b.z) < b.halfD + 0.3,
+                )
+              : undefined;
+          const biome: 'waterfront' | 'mountain' | 'forest' | 'city' | 'indoor' = insideBuilding
+            ? 'indoor'
+            : pLod.z < -68
+              ? 'mountain'
+              : pLod.x < -68
+                ? 'forest'
+                : pLod.x > 68 || Math.abs(pLod.z - 58) < 20
+                  ? 'waterfront'
+                  : 'city';
+          const weatherKind =
+            this.match.weather === 'rain' || this.match.weather === 'fog' || this.match.weather === 'breeze'
+              ? this.match.weather
+              : 'clear';
+          soundEngine.playAmbientBiome(biome, weatherKind);
+        }
       }
       // Apply distance-tier LOD to remote player rigs using computeLodTier
       const camX = this.camera.position.x;
@@ -5682,56 +6123,61 @@ export class RtiqaWorldEngine {
       this.cruisingJet.rotation.z = -0.14;
     }
 
+    const isLobbyPhase = this.match.phase === 'lobby';
+    this.syncLobbySceneVisibility(isLobbyPhase);
+
     // Sidewalk wandering citizens / students with Distance LOD culling & friendly greeting / horn response
     const camPos = this.camera.position;
     const localPlayer = this.match.getPlayer();
     const hornActive = this.elapsed < this.hornCitizenUntil;
-    for (let i = 0; i < this.citizens.length; i++) {
-      const c = this.citizens[i];
-      const curCx = c.axis === 'x' ? c.pos : c.fixedCoord;
-      const curCz = c.axis === 'z' ? c.pos : c.fixedCoord;
-      const nearLocal =
-        localPlayer &&
-        this.match.phase === 'playing' &&
-        Math.hypot(curCx - localPlayer.x, curCz - localPlayer.z) < 3.6;
-      const nearHorn = hornActive && Math.hypot(curCx - this.hornX, curCz - this.hornZ) < 10.5;
+    if (!isLobbyPhase) {
+      for (let i = 0; i < this.citizens.length; i++) {
+        const c = this.citizens[i];
+        const curCx = c.axis === 'x' ? c.pos : c.fixedCoord;
+        const curCz = c.axis === 'z' ? c.pos : c.fixedCoord;
+        const nearLocal =
+          localPlayer &&
+          this.match.phase === 'playing' &&
+          Math.hypot(curCx - localPlayer.x, curCz - localPlayer.z) < 3.6;
+        const nearHorn = hornActive && Math.hypot(curCx - this.hornX, curCz - this.hornZ) < 10.5;
 
-      if (!nearLocal && !nearHorn) {
-        c.pos += c.dir * c.speed * dt;
-        if (c.pos > c.maxP) {
-          c.pos = c.maxP;
-          c.dir = -1;
-        } else if (c.pos < c.minP) {
-          c.pos = c.minP;
-          c.dir = 1;
+        if (!nearLocal && !nearHorn) {
+          c.pos += c.dir * c.speed * dt;
+          if (c.pos > c.maxP) {
+            c.pos = c.maxP;
+            c.dir = -1;
+          } else if (c.pos < c.minP) {
+            c.pos = c.minP;
+            c.dir = 1;
+          }
         }
+        const cx = c.axis === 'x' ? c.pos : c.fixedCoord;
+        const cz = c.axis === 'z' ? c.pos : c.fixedCoord;
+        if (Math.hypot(cx - camPos.x, cz - camPos.z) > 20) {
+          c.rig.root.visible = false;
+          continue;
+        }
+        c.rig.root.visible = true;
+        c.rig.root.position.set(cx, c.fixedCoord === 4.0 ? 0.08 : 0.14, cz);
+        if ((nearLocal && localPlayer) || nearHorn) {
+          const tx = nearHorn ? this.hornX : localPlayer!.x;
+          const tz = nearHorn ? this.hornZ : localPlayer!.z;
+          c.rig.model.rotation.y = Math.atan2(tx - cx, tz - cz);
+        } else {
+          c.rig.model.rotation.y = c.axis === 'x' ? (c.dir === 1 ? Math.PI / 2 : -Math.PI / 2) : c.dir === 1 ? 0 : Math.PI;
+        }
+        animateExplorerRig(c.rig, this.elapsed + i * 0.65, dt, {
+          speed: nearLocal || nearHorn ? 0 : c.speed,
+          sprinting: false,
+          crouching: false,
+          swimming: false,
+          skydiving: false,
+          parachuteOpen: false,
+          downed: false,
+          casting: false,
+          waving: Boolean(nearLocal || nearHorn),
+        });
       }
-      const cx = c.axis === 'x' ? c.pos : c.fixedCoord;
-      const cz = c.axis === 'z' ? c.pos : c.fixedCoord;
-      if (Math.hypot(cx - camPos.x, cz - camPos.z) > 20) {
-        c.rig.root.visible = false;
-        continue;
-      }
-      c.rig.root.visible = true;
-      c.rig.root.position.set(cx, c.fixedCoord === 4.0 ? 0.08 : 0.14, cz);
-      if ((nearLocal && localPlayer) || nearHorn) {
-        const tx = nearHorn ? this.hornX : localPlayer!.x;
-        const tz = nearHorn ? this.hornZ : localPlayer!.z;
-        c.rig.model.rotation.y = Math.atan2(tx - cx, tz - cz);
-      } else {
-        c.rig.model.rotation.y = c.axis === 'x' ? (c.dir === 1 ? Math.PI / 2 : -Math.PI / 2) : c.dir === 1 ? 0 : Math.PI;
-      }
-      animateExplorerRig(c.rig, this.elapsed + i * 0.65, dt, {
-        speed: nearLocal || nearHorn ? 0 : c.speed,
-        sprinting: false,
-        crouching: false,
-        swimming: false,
-        skydiving: false,
-        parachuteOpen: false,
-        downed: false,
-        casting: false,
-        waving: Boolean(nearLocal || nearHorn),
-      });
     }
 
     // Smooth proximity-activated swinging double doors (for local AND remote players) & interactive hinged shutters
@@ -5857,7 +6303,18 @@ export class RtiqaWorldEngine {
     }
     if (this.aimArcMesh) {
       const pl = this.match.getPlayer();
-      if (this.match.phase === 'playing' && pl && pl.status === 'alive' && !pl.inVehicleId) {
+      const combatIntent =
+        this.match.mode !== 'explore' ||
+        Boolean(this.match.sparringBotId) ||
+        (pl ? pl.castTimer > 0 || pl.shieldActiveTimer > 0 : false) ||
+        this.dodgeTimer > 0;
+      if (
+        this.match.phase === 'playing' &&
+        pl &&
+        pl.status === 'alive' &&
+        !pl.inVehicleId &&
+        combatIntent
+      ) {
         this.aimArcMesh.visible = true;
         this.aimArcMesh.position.set(pl.x, this.playerY + 0.09, pl.z);
         this.aimArcMesh.rotation.z = -pl.heading + Math.PI / 2;
@@ -5908,7 +6365,7 @@ export class RtiqaWorldEngine {
       hornReact: boolean;
     } | null = null;
     let npcIdx = 0;
-    for (const entry of this.npcRigs.values()) {
+    if (!isLobbyPhase) for (const entry of this.npcRigs.values()) {
       const dest = getNpcDestinationForTime(entry.def.id, entry.def.homeX, entry.def.homeZ, this.timeOfDay);
       const ang = this.elapsed * 0.42 + entry.def.homeX;
       const rad = Math.min(1.6, entry.def.patrolRadius * 0.48);
@@ -6035,8 +6492,11 @@ export class RtiqaWorldEngine {
       db.ring.rotation.z = -this.elapsed * 0.55 + db.phase;
     }
 
-    // Animate live in-world physics & laboratory apparatus rigs across buildings
+    // Animate live in-world physics & laboratory apparatus rigs across buildings (hidden during Lobby showcase)
+    const showPhysicsRigs = this.match.phase !== 'lobby';
     for (const entry of this.physicsRigs.values()) {
+      entry.group.visible = showPhysicsRigs;
+      if (!showPhysicsRigs) continue;
       if (entry.def.kind === 'ohm_pylon' && entry.ring) {
         const pulse = entry.state.overloaded ? 0.16 : 0.06;
         entry.ring.position.y = 2.0 + Math.sin(this.elapsed * (entry.state.overloaded ? 9 : 2.6)) * pulse;
@@ -6171,7 +6631,27 @@ export class RtiqaWorldEngine {
               this.stepTimer -= dt;
               if (this.stepTimer <= 0) {
                 this.stepTimer = input.sprint ? 0.28 : 0.42;
-                soundEngine.playStep();
+                const stepBuilding =
+                  this.playerY < 4.8
+                    ? CITY_BUILDINGS.find(
+                        (b) =>
+                          b.enterable &&
+                          Math.abs(nx - b.x) < b.halfW + 0.3 &&
+                          Math.abs(nz - b.z) < b.halfD + 0.3,
+                      )
+                    : undefined;
+                const surface: 'stone' | 'wood' | 'grass' | 'sand' | 'snow' = stepBuilding
+                  ? stepBuilding.kind === 'cave' || stepBuilding.kind === 'heritage' || stepBuilding.kind === 'vault'
+                    ? 'stone'
+                    : 'wood'
+                  : nz < -70
+                    ? 'snow'
+                    : nz > 45 && nx > 32
+                      ? 'sand'
+                      : Math.abs(nx) > 48 || nz < -40
+                        ? 'grass'
+                        : 'stone';
+                soundEngine.playFootstepSurface(surface);
               }
             }
           }
@@ -6182,14 +6662,25 @@ export class RtiqaWorldEngine {
           const climbRoofY = this.getClimbableRoofHeight(nx, nz);
 
           if (this.landSquash > 0) this.landSquash = Math.max(0, this.landSquash - dt * 4.5);
-          if (input.jump && climbRoofY !== null && this.playerY < climbRoofY && !waterHere) {
+          if (waterHere) {
+            // Kid-safe shallow swimming & diving with automatic buoyancy clamp (-1.35m max)
+            this.isClimbing = false;
+            this.wasAirborne = false;
+            const targetWaterY = input.crouch ? -1.18 : 0.04;
+            this.playerY = THREE.MathUtils.lerp(this.playerY, targetWaterY, Math.min(1, dt * (input.crouch ? 2.8 : 4.2)));
+            this.playerY = Math.max(-1.35, Math.min(0.18, this.playerY));
+            this.playerVelY = 0;
+            if (input.crouch && Math.random() < 0.25) {
+              this.spawnBurstParticles(nx, this.playerY + 1.15, nz, 0xbae6fd, 1, 1.3);
+            }
+          } else if (input.jump && climbRoofY !== null && this.playerY < climbRoofY) {
             this.isClimbing = true;
             this.wasAirborne = false;
             this.playerVelY = 4.6;
             this.playerY = Math.min(climbRoofY + 0.05, this.playerY + 5.2 * dt);
           } else {
             this.isClimbing = false;
-            if (input.jump && Math.abs(this.playerY - groundY) <= 0.08 && !waterHere) {
+            if (input.jump && Math.abs(this.playerY - groundY) <= 0.08) {
               this.playerVelY = 7.9;
               this.wasAirborne = true;
             }
@@ -6221,8 +6712,8 @@ export class RtiqaWorldEngine {
     this.lobbyPedestal.visible = this.match.phase === 'lobby';
     if (this.homeShowcaseGroup) {
       this.homeShowcaseGroup.visible =
-        this.match.phase === 'lobby' ||
-        Math.hypot(this.camera.position.x, this.camera.position.z - 32) < 36;
+        this.match.phase !== 'lobby' &&
+        Math.hypot(this.camera.position.x + 36, this.camera.position.z - 40) < 34;
     }
 
     // Knowledge Safe Zone visuals
@@ -6239,9 +6730,9 @@ export class RtiqaWorldEngine {
     this.nextZoneRing.scale.set(Math.max(1, z.targetRadius), Math.max(1, z.targetRadius), 1);
 
     this.syncExplorers(dt);
-    // Smooth interpolation of real WebSocket remote human players + speech bubble TTL
+    // Smooth interpolation of real WebSocket remote human players + speech bubble TTL (zero GC alloc)
     for (const entry of this.remoteRigs.values()) {
-      const prevPos = entry.rig.root.position.clone();
+      _tmpPrevPos.copy(entry.rig.root.position);
       entry.rig.root.position.lerp(entry.target, Math.min(1, dt * 10));
       entry.rig.model.rotation.y = entry.targetHeading;
       if (entry.chatSprite && entry.chatExpiresAt && this.elapsed > entry.chatExpiresAt) {
@@ -6250,8 +6741,8 @@ export class RtiqaWorldEngine {
         entry.chatSprite.material.dispose();
         entry.chatSprite = undefined;
       }
-      if (!entry.rig.root.visible) continue;
-      const moveSpeed = entry.rig.root.position.distanceTo(prevPos) / Math.max(0.01, dt);
+      if (!entry.rig.root.visible || isLobbyPhase) continue;
+      const moveSpeed = entry.rig.root.position.distanceTo(_tmpPrevPos) / Math.max(0.01, dt);
       animateExplorerRig(entry.rig, this.elapsed, dt, {
         speed: entry.vehicleId ? 0 : moveSpeed,
         sprinting: !entry.vehicleId && moveSpeed > 5,
@@ -6320,13 +6811,11 @@ export class RtiqaWorldEngine {
     const shakeY = shakeMag > 0.002 ? Math.cos(this.elapsed * 37) * shakeMag : 0;
 
     if (this.match.phase === 'lobby') {
-      const orbitDist = 6.2;
-      const centerX = 0.1;
-      const centerZ = 28.9;
+      const { orbitDist, camY, lookY, centerX, centerZ } = this.computeLobbyCameraPose();
       const lx = centerX + Math.sin(this.lobbyYaw) * orbitDist;
       const lz = centerZ + Math.cos(this.lobbyYaw) * orbitDist;
-      this.camera.position.lerp(_camPos.set(lx, 2.02, lz), 1 - Math.exp(-7 * dt));
-      this.camera.lookAt(centerX, 1.15, centerZ);
+      this.camera.position.lerp(_camPos.set(lx, camY, lz), 1 - Math.exp(-7 * dt));
+      this.camera.lookAt(centerX, lookY, centerZ);
     } else if (this.match.phase === 'airship') {
       const sx = this.match.airship.x;
       const sy = this.match.airship.y;
@@ -6471,22 +6960,48 @@ export class RtiqaWorldEngine {
 
   private handleVisibilityChange = (): void => {
     this.pageHidden = document.hidden;
-    if (!this.pageHidden && !this.disposed) {
+    if (!this.pageHidden && !this.disposed && !this.contextLost) {
       this.clock.getDelta(); // Reset delta so animations don't jump after tab return
       cancelAnimationFrame(this.frameId);
       window.clearTimeout(this.frameId);
+      this.frameId = 0;
       this.tick();
     }
+  };
+
+  private handlePageHide = (): void => {
+    this.pageHidden = true;
+    cancelAnimationFrame(this.frameId);
+    window.clearTimeout(this.frameId);
+    this.frameId = 0;
+  };
+
+  private handlePageShow = (): void => {
+    this.pageHidden = document.hidden;
+    if (!this.pageHidden && !this.disposed && !this.contextLost && this.frameId === 0) {
+      this.clock.getDelta();
+      this.tick();
+    }
+  };
+
+  private handleOrientationChange = (): void => {
+    if (this.disposed) return;
+    cancelAnimationFrame(this.orientationRafId);
+    window.clearTimeout(this.orientationResizeTimer);
+    this.orientationRafId = requestAnimationFrame(() => this.handleResize());
+    this.orientationResizeTimer = window.setTimeout(() => this.handleResize(), 140);
   };
 
   public getPerfStats(): {
     loadTimeMs: number;
     fps: number;
     isSoftwareGl: boolean;
+    effectiveQualityTier: 'low' | 'medium' | 'high' | 'ultra';
     drawCalls: number;
     triangles: number;
     geometries: number;
     textures: number;
+    programs: number;
     batchedSourceMeshes: number;
     batchedMergedMeshes: number;
     jsHeapMB: number | null;
@@ -6497,14 +7012,21 @@ export class RtiqaWorldEngine {
       perfMem && typeof perfMem.usedJSHeapSize === 'number'
         ? Math.round((perfMem.usedJSHeapSize / (1024 * 1024)) * 10) / 10
         : null;
+    const effectiveQualityTier = this.isSoftwareGl
+      ? 'low'
+      : this.graphicsMode === 'auto'
+        ? this.autoQualityTier
+        : this.graphicsMode;
     return {
       loadTimeMs: this.loadTimeMs,
       fps: this.currentFps,
       isSoftwareGl: this.isSoftwareGl,
+      effectiveQualityTier,
       drawCalls: info.render.calls,
       triangles: info.render.triangles,
       geometries: info.memory.geometries,
       textures: info.memory.textures,
+      programs: info.programs?.length ?? 0,
       batchedSourceMeshes: this.batchInfo.sourceMeshes,
       batchedMergedMeshes: this.batchInfo.mergedMeshes,
       jsHeapMB,
@@ -6538,6 +7060,14 @@ export class RtiqaWorldEngine {
       this.currentFps = Math.max(1, Math.round((this.frameCounter * 1000) / Math.max(1, now - this.fpsSampleStart)));
       this.frameCounter = 0;
       this.fpsSampleStart = now;
+      if (this.graphicsMode === 'auto' && !this.isSoftwareGl && now - this.lastAutoQualityAt >= 2400) {
+        this.lastAutoQualityAt = now;
+        const nextTier = computeAutoQualityTarget(this.currentFps, this.autoQualityTier);
+        if (nextTier !== this.autoQualityTier) {
+          this.autoQualityTier = nextTier;
+          this.applyQualityTierSettings(nextTier);
+        }
+      }
     }
 
     if (this.isSoftwareGl) {
@@ -6632,8 +7162,13 @@ export class RtiqaWorldEngine {
     this.disposed = true;
     this.match.onCombatEvent = undefined;
     cancelAnimationFrame(this.frameId);
+    cancelAnimationFrame(this.orientationRafId);
     window.clearTimeout(this.frameId);
+    window.clearTimeout(this.orientationResizeTimer);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    window.removeEventListener('orientationchange', this.handleOrientationChange);
+    window.removeEventListener('pagehide', this.handlePageHide);
+    window.removeEventListener('pageshow', this.handlePageShow);
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);

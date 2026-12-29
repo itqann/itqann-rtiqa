@@ -1,13 +1,27 @@
 import { WeatherMode } from '../core/catalog';
 import { DifficultyLevel } from '../core/challenges';
+import {
+  AGE_SAFETY_BRACKETS,
+  AgeSafetyBracket,
+  CHALLENGE_LEVEL_META,
+  getServerStatusDisplay,
+  ServerConnectionState,
+} from '../core/deviceAndHudConfig';
 import { GraphicsQuality, TimeMode } from '../core/profileStore';
 
 interface SettingsModalProps {
   difficulty?: DifficultyLevel;
+  ageBracket?: AgeSafetyBracket;
+  connectionState?: ServerConnectionState;
+  isTouch?: boolean;
   graphics: GraphicsQuality;
   timeMode: TimeMode;
   weatherMode: WeatherMode;
   audioMuted: boolean;
+  audioMaster?: number;
+  audioSfx?: number;
+  audioMusic?: number;
+  audioTutorVoice?: number;
   touchScale: number;
   touchOpacity: number;
   touchHandedness?: 'right' | 'left';
@@ -17,10 +31,13 @@ interface SettingsModalProps {
   cameraSensitivity: number;
   arabic: boolean;
   onDifficultyChange?: (d: DifficultyLevel) => void;
+  onAgeBracketChange?: (b: AgeSafetyBracket) => void;
+  onRetryConnection?: () => void;
   onGraphicsChange: (g: GraphicsQuality) => void;
   onTimeModeChange: (t: TimeMode) => void;
   onWeatherModeChange: (w: WeatherMode) => void;
   onToggleAudio: () => void;
+  onAudioMixChange?: (channel: 'master' | 'sfx' | 'music' | 'tutorVoice', value: number) => void;
   onTouchScaleChange: (s: number) => void;
   onTouchOpacityChange: (o: number) => void;
   onTouchHandednessChange?: (h: 'right' | 'left') => void;
@@ -35,10 +52,17 @@ interface SettingsModalProps {
 
 export function SettingsModal({
   difficulty = 'scholar',
+  ageBracket = 'child',
+  connectionState = 'offline_unreachable',
+  isTouch = false,
   graphics,
   timeMode,
   weatherMode,
   audioMuted,
+  audioMaster = 0.8,
+  audioSfx = 0.85,
+  audioMusic = 0.55,
+  audioTutorVoice = 0.9,
   touchScale,
   touchOpacity,
   touchHandedness = 'right',
@@ -48,10 +72,13 @@ export function SettingsModal({
   cameraSensitivity,
   arabic,
   onDifficultyChange,
+  onAgeBracketChange,
+  onRetryConnection,
   onGraphicsChange,
   onTimeModeChange,
   onWeatherModeChange,
   onToggleAudio,
+  onAudioMixChange,
   onTouchScaleChange,
   onTouchOpacityChange,
   onTouchHandednessChange,
@@ -67,7 +94,7 @@ export function SettingsModal({
     { id: 'low', ar: 'منخفض', en: 'Low', descAr: 'أقصى سلاسة', descEn: 'Max FPS' },
     { id: 'medium', ar: 'متوسط', en: 'Medium', descAr: 'متوازن', descEn: 'Balanced' },
     { id: 'high', ar: 'عالٍ', en: 'High', descAr: 'ظلال وماء', descEn: 'Shadows' },
-    { id: 'ultra', ar: 'فائق', en: 'Ultra', descAr: 'أعلى دقة', descEn: 'Peak Res' },
+    { id: 'auto', ar: 'تلقائي', en: 'Auto', descAr: 'تكيفي ذكي', descEn: 'Adaptive' },
   ];
 
   const timeOpts: { id: TimeMode; ar: string; en: string }[] = [
@@ -110,31 +137,85 @@ export function SettingsModal({
         </div>
 
         <div className="mt-4 space-y-3.5">
+          {/* Server Connection Status & Honest Retry Card */}
+          {(() => {
+            const status = getServerStatusDisplay(connectionState, arabic);
+            return (
+              <div
+                className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3 ${
+                  status.tone === 'ok'
+                    ? 'border-emerald-400/40 bg-emerald-500/10'
+                    : status.tone === 'checking'
+                      ? 'border-sky-400/40 bg-sky-500/10'
+                      : 'border-amber-400/40 bg-amber-500/10'
+                }`}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-extrabold text-slate-100">{status.label}</div>
+                  <div className="mt-0.5 text-[10px] leading-relaxed text-slate-300">{status.detail}</div>
+                </div>
+                {status.canRetry && onRetryConnection && (
+                  <button
+                    type="button"
+                    onClick={onRetryConnection}
+                    className="min-h-[38px] cursor-pointer rounded-lg border border-amber-300/60 bg-amber-400 px-3 py-1.5 text-xs font-extrabold text-slate-950 hover:bg-amber-300"
+                  >
+                    {arabic ? 'إعادة المحاولة' : 'Retry'}
+                  </button>
+                )}
+              </div>
+            );
+          })()}
+
           {onDifficultyChange && (
             <div>
               <div className="mb-1.5 text-xs font-semibold text-slate-300">
-                {arabic ? 'مستوى التحديات العلمية (حسب العمر والخبرة)' : 'Science Challenge Tier (Age & Skill)'}
+                {arabic
+                  ? 'مستوى التحدي العلمي (متاح للجميع دون ربط بالعمر)'
+                  : 'Educational Challenge Level (Open to All Ages)'}
               </div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {[
-                  { id: 'explorer' as const, ar: 'مستكشف', en: 'Explorer', descAr: 'أعمار 7–11', descEn: 'Ages 7–11' },
-                  { id: 'scholar' as const, ar: 'باحث', en: 'Scholar', descAr: 'أعمار 12–16', descEn: 'Ages 12–16' },
-                  { id: 'master' as const, ar: 'خبير', en: 'Master', descAr: 'متقدم 17+', descEn: 'Advanced 17+' },
-                ].map((lvl) => (
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                {CHALLENGE_LEVEL_META.map((lvl) => (
                   <button
                     key={lvl.id}
                     type="button"
                     onClick={() => onDifficultyChange(lvl.id)}
-                    className={`cursor-pointer rounded py-2 text-center transition ${
+                    className={`min-h-[46px] cursor-pointer rounded-lg px-2 py-2 text-center transition ${
                       difficulty === lvl.id
                         ? 'bg-emerald-400 text-slate-950 font-bold'
                         : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
                     }`}
                   >
-                    <div className="text-xs font-bold">{arabic ? lvl.ar : lvl.en}</div>
-                    <div className={`text-[9px] ${difficulty === lvl.id ? 'text-slate-900' : 'text-slate-400'}`}>
-                      {arabic ? lvl.descAr : lvl.descEn}
+                    <div className="text-xs font-bold">{arabic ? lvl.titleAr : lvl.titleEn}</div>
+                    <div className={`text-[10px] ${difficulty === lvl.id ? 'text-slate-900' : 'text-slate-400'}`}>
+                      {arabic ? lvl.subtitleAr : lvl.subtitleEn}
                     </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {onAgeBracketChange && (
+            <div>
+              <div className="mb-1.5 text-xs font-semibold text-slate-300">
+                {arabic
+                  ? 'إعدادات الأمان والخصوصية (لا تقيّد مستواك العلمي)'
+                  : 'Safety & Privacy Mode (Does Not Restrict Difficulty)'}
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {AGE_SAFETY_BRACKETS.map((b) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => onAgeBracketChange(b.id)}
+                    className={`min-h-[42px] cursor-pointer rounded-lg px-2 py-2 text-center text-xs font-bold transition ${
+                      ageBracket === b.id
+                        ? 'bg-sky-400 text-slate-950'
+                        : 'bg-slate-800 text-slate-200 hover:bg-slate-700'
+                    }`}
+                  >
+                    {arabic ? b.badgeAr : b.badgeEn}
                   </button>
                 ))}
               </div>
@@ -323,6 +404,34 @@ export function SettingsModal({
             )}
           </div>
 
+          {onAudioMixChange && (
+            <div data-testid="audio-mixer-card" className="space-y-2 rounded-lg border border-teal-500/30 bg-slate-900/50 p-3">
+              <div className="text-xs font-semibold text-teal-200">
+                {arabic ? 'مستويات الصوت المستقلة والمحيط' : 'Independent Audio & Spatial Mixer'}
+              </div>
+              {([
+                { key: 'master' as const, val: audioMaster, ar: 'الصوت الرئيسي', en: 'Master Volume', accent: 'accent-teal-400' },
+                { key: 'music' as const, val: audioMusic, ar: 'البيئة والطبيعة والمدينة', en: 'Music & Ambience', accent: 'accent-emerald-400' },
+                { key: 'sfx' as const, val: audioSfx, ar: 'المؤثرات والمركبات والقتال', en: 'SFX & Vehicles', accent: 'accent-amber-400' },
+                { key: 'tutorVoice' as const, val: audioTutorVoice, ar: 'صوت المعلم الذكي «رافق»', en: 'Smart Tutor Voice', accent: 'accent-sky-400' },
+              ]).map((ch) => (
+                <label key={ch.key} className="flex items-center justify-between gap-3 text-[11px] text-slate-300">
+                  <span className="min-w-[125px]">{arabic ? ch.ar : ch.en}</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={ch.val}
+                    onChange={(e) => onAudioMixChange(ch.key, Number(e.target.value))}
+                    className={`flex-1 ${ch.accent}`}
+                  />
+                  <span className="w-10 text-end font-mono-num">{Math.round(ch.val * 100)}%</span>
+                </label>
+              ))}
+            </div>
+          )}
+
           <div className="grid grid-cols-3 gap-2">
             <button
               type="button"
@@ -362,25 +471,44 @@ export function SettingsModal({
             </button>
           )}
 
-          <div className="space-y-1 rounded-lg border border-slate-700/60 bg-slate-900/50 p-3 text-[11px] text-slate-300">
+          <div className="space-y-1.5 rounded-lg border border-slate-700/60 bg-slate-900/50 p-3 text-[11px] text-slate-300">
             <div className="font-semibold text-slate-100">
-              {arabic ? 'مفاتيح التحكم' : 'Controls'}
+              {isTouch
+                ? arabic ? 'إرشادات التحكم باللمس' : 'Touch Controls Guide'
+                : arabic ? 'مفاتيح التحكم' : 'Controls'}
             </div>
-            <div>
-              {arabic
-                ? 'WASD / عصا التحكم: الحركة · سحب اليمين: الكاميرا · Shift: جري · Space: قفز / مظلة'
-                : 'WASD / Joystick: Move · Drag right side: Camera · Shift: Sprint · Space: Jump / Chute'}
-            </div>
-            <div>
-              {arabic
-                ? '1-4: قدرات علمية · Q: تبديل التناغم (فيزياء/بصريات/طاقة) · R: نبضة الإلهام · T: معايرة مختبرية'
-                : '1–4: Abilities · Q: Switch Resonance · R: Eureka Pulse · T: Lab Calibration'}
-            </div>
-            <div>
-              {arabic
-                ? 'E: التقاط / إنقاذ / استدعاء / مواجهة · G: حمل زميل · V: مركبة/قارب · F: إشارة · M: خريطة · I: حقيبة'
-                : 'E: Loot / Revive / Recall / Duel · G: Carry · V: Vehicle/Boat · F: Ping · M: Map · I: Bag'}
-            </div>
+            {isTouch ? (
+              <>
+                <div>
+                  {arabic
+                    ? 'عصا اليسار: الحركة والجري التلقائي · سحب الشاشة باليمين: توجيه الكاميرا بسلاسة'
+                    : 'Left Thumb Stick: Move & Sprint · Right Screen Drag: Smooth Camera Orbit'}
+                </div>
+                <div>
+                  {arabic
+                    ? 'أزرار اليمين: قفز وجري وانحناء والتفاعل · الشريط السفلي: القدرات العلمية والمختبر والمعلم رافق'
+                    : 'Right Thumb Buttons: Jump, Run, Crouch & Interact · Bottom Bar: Abilities, Lab & Rafeq Tutor'}
+                </div>
+              </>
+            ) : (
+              <>
+                <div>
+                  {arabic
+                    ? 'WASD / عصا التحكم: الحركة · سحب الشاشة: الكاميرا · Shift: جري · Space: قفز / مظلة'
+                    : 'WASD / Joystick: Move · Drag screen: Camera · Shift: Sprint · Space: Jump / Chute'}
+                </div>
+                <div>
+                  {arabic
+                    ? '1–4: قدرات علمية · Q: تبديل التناغم · R: نبضة الإلهام · T: معايرة مختبرية'
+                    : '1–4: Abilities · Q: Switch Resonance · R: Eureka Pulse · T: Lab Calibration'}
+                </div>
+                <div>
+                  {arabic
+                    ? 'E: تفاعل/مواجهة · G: حمل زميل · V: مركبة/قطار · F: إشارة · M: خريطة · B: المعلم رافق'
+                    : 'E: Interact/Duel · G: Carry · V: Vehicle/Train · F: Ping · M: Map · B: Rafeq Tutor'}
+                </div>
+              </>
+            )}
           </div>
 
           <div className="rounded-lg border border-amber-400/25 bg-amber-500/10 p-2.5 text-[10px] leading-relaxed text-amber-100/90">
