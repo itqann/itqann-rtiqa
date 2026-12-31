@@ -55,7 +55,7 @@ jobs:
         working-directory: android
         run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
       - name: Upload trial debug APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: rtiqa-world-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
